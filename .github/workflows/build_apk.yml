@@ -1,0 +1,292 @@
+ name: Build & Release Android APK & Windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Tag de versión (ej: v1.0.1+2). Si queda vacío, usa el tag del push o v1.0.0+1"
+        required: false
+        default: ""
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    outputs:
+      apk_path: ${{ steps.prep_apk.outputs.apk_path }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.24.0"
+          channel: stable
+
+      - name: Install Android SDK 35, Build-Tools 35.0.0 and NDK 26.1.10909125
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          export ANDROID_HOME="$SDK_ROOT"
+          export ANDROID_SDK_ROOT="$SDK_ROOT"
+          SDKMANAGER="$(find "$SDK_ROOT" -name "sdkmanager" -type f 2>/dev/null | sort -V | tail -n 1)"
+          if [ -z "$SDKMANAGER" ]; then
+            mkdir -p "$SDK_ROOT/cmdline-tools"
+            curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o /tmp/cmdtools.zip
+            unzip -q /tmp/cmdtools.zip -d /tmp/cmdtools_extracted
+            rm -rf "$SDK_ROOT/cmdline-tools/latest"
+            mv /tmp/cmdtools_extracted/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-35" "build-tools;35.0.0" "ndk;26.1.10909125"
+
+      - name: Regenerate Android files and configure SDK 35 + NDK 26.1.10909125 + Kotlin 1.9.24 + AGP 8.5.2 + Gradle 8.9
+        run: |
+          rm -rf android ~/.gradle/caches/transforms-*
+          flutter create --platforms=android --org com.swasociados --project-name bio_costeo_sw .
+          python3 - << 'EOF'
+          from pathlib import Path
+          import re
+
+          wrapper_path = Path("android/gradle/wrapper/gradle-wrapper.properties")
+          if wrapper_path.exists():
+              w = wrapper_path.read_text(encoding="utf-8")
+              w = re.sub(
+                  r"(distributionUrl=).*(\r?\n|$)",
+                  r"\1https\\://services.gradle.org/distributions/gradle-8.9-all.zip\2",
+                  w,
+              )
+              wrapper_path.write_text(w, encoding="utf-8")
+
+          settings_path = Path("android/settings.gradle")
+          if settings_path.exists():
+              s = settings_path.read_text(encoding="utf-8")
+              s = re.sub(
+                  r'(id\s+["\']com\.android\.application["\']\s+version\s+["\'])[0-9.]+(["\'])',
+                  r'\g<1>8.5.2\g<2>',
+                  s,
+              )
+              s = re.sub(
+                  r'(id\s+["\']org\.jetbrains\.kotlin\.android["\']\s+version\s+["\'])[0-9.]+(["\'])',
+                  r'\g<1>1.9.24\g<2>',
+                  s,
+              )
+              settings_path.write_text(s, encoding="utf-8")
+
+          app_gradle = Path("android/app/build.gradle")
+          if app_gradle.exists():
+              a = app_gradle.read_text(encoding="utf-8")
+              a = re.sub(
+                  r"(compileSdk(?:Version)?\s*=?\s*)[^\r\n]+",
+                  r"\g<1>35",
+                  a,
+              )
+              a = re.sub(
+                  r"(targetSdk(?:Version)?\s*=?\s*)[^\r\n]+",
+                  r"\g<1>35",
+                  a,
+              )
+              if re.search(r"\bndkVersion\b", a):
+                  a = re.sub(
+                      r"(ndkVersion\s*=?\s*)[^\r\n]+",
+                      r'\g<1>"26.1.10909125"',
+                      a,
+                  )
+              else:
+                  a = re.sub(
+                      r"(android\s*\{)",
+                      r'\1\n    ndkVersion = "26.1.10909125"',
+                      a,
+                      count=1,
+                  )
+              app_gradle.write_text(a, encoding="utf-8")
+          EOF
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Aplicar icono (Erlenmeyer SW Asociados)
+        run: cp -r branding/android/res/. android/app/src/main/res/
+
+      - name: Build release APK
+        run: flutter build apk --release
+
+      - name: Prepare named APK
+        id: prep_apk
+        run: |
+          cp build/app/outputs/flutter-apk/app-release.apk BioCostos-Android.apk
+          echo "apk_path=BioCostos-Android.apk" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: biocosteo-apk
+          path: BioCostos-Android.apk
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.24.0"
+          channel: stable
+
+      - name: Set up MSVC developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Enable Windows desktop and create platform files
+        shell: pwsh
+        run: |
+          flutter config --enable-windows-desktop
+          if (-not (Test-Path "windows")) {
+            flutter create --platforms=windows --org com.swasociados --project-name bio_costeo_sw .
+          }
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Aplicar icono (Erlenmeyer SW Asociados)
+        shell: pwsh
+        run: Copy-Item -Force branding/windows/app_icon.ico windows/runner/resources/app_icon.ico
+
+      - name: Build Windows release with VS 18 generator mapping
+        shell: pwsh
+        run: |
+          $cmakePaths = @(Get-Command cmake -All -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -Unique)
+          if ($cmakePaths.Count -eq 0) {
+            $cmakePaths = @("C:\Program Files\CMake\bin\cmake.exe")
+          }
+          $csc = Get-ChildItem "C:\Windows\Microsoft.NET\Framework64" -Filter "csc.exe" -Recurse | Select-Object -First 1 -ExpandProperty FullName
+
+          $templateCode = @'
+          using System;
+          using System.Diagnostics;
+
+          class Program
+          {
+              static int Main(string[] args)
+              {
+                  string[] mapped = new string[args.Length];
+                  for (int i = 0; i < args.Length; i++)
+                  {
+                      string a = args[i] ?? "";
+                      mapped[i] = a.Replace("Visual Studio 16 2019", "Visual Studio 18 2026");
+                  }
+                  string[] quoted = Array.ConvertAll(mapped, new Converter<string, string>(QuoteArg));
+                  string joined = string.Join(" ", quoted);
+                  Console.Error.WriteLine("[CMAKE-SHIM] " + joined);
+                  ProcessStartInfo psi = new ProcessStartInfo("__REAL_CMAKE__", joined);
+                  psi.UseShellExecute = false;
+                  psi.RedirectStandardOutput = true;
+                  psi.RedirectStandardError = true;
+                  Process proc = Process.Start(psi);
+                  string outText = proc.StandardOutput.ReadToEnd();
+                  string errText = proc.StandardError.ReadToEnd();
+                  proc.WaitForExit();
+                  if (!string.IsNullOrEmpty(outText)) Console.Write(outText);
+                  if (!string.IsNullOrEmpty(errText)) Console.Error.Write(errText);
+                  return proc.ExitCode;
+              }
+
+              static string QuoteArg(string arg)
+              {
+                  if (string.IsNullOrEmpty(arg)) return "\"\"";
+                  bool needsQuotes = false;
+                  for (int i = 0; i < arg.Length; i++)
+                  {
+                      if (char.IsWhiteSpace(arg[i]) || arg[i] == '"')
+                      {
+                          needsQuotes = true;
+                          break;
+                      }
+                  }
+                  return needsQuotes ? "\"" + arg.Replace("\"", "\\\"") + "\"" : arg;
+              }
+          }
+          '@
+
+          foreach ($targetCmake in $cmakePaths) {
+            if (-not (Test-Path $targetCmake)) { continue }
+            $dir = Split-Path -Parent $targetCmake
+            $realCmake = Join-Path $dir "cmake-real.exe"
+            if (-not (Test-Path $realCmake)) {
+              Copy-Item $targetCmake $realCmake -Force
+            }
+            $escapedReal = $realCmake.Replace("\", "\\")
+            $wrapperCode = $templateCode.Replace("__REAL_CMAKE__", $escapedReal)
+            $csFile = Join-Path $env:RUNNER_TEMP ("CmakeWrapper_" + [Guid]::NewGuid().ToString("N") + ".cs")
+            Set-Content -Path $csFile -Value $wrapperCode -Encoding ASCII
+            & $csc /nologo /out:$targetCmake $csFile
+          }
+
+          flutter build windows --release
+
+      - name: Zip Windows release
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "BioCostos-Windows.zip" -Force
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: biocostos-windows-release
+          path: BioCostos-Windows.zip
+
+  publish-release:
+    needs: [build-android, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve release tag
+        id: tag
+        run: |
+          TAG_INPUT="${{ inputs.release_tag }}"
+          if [ -n "$TAG_INPUT" ]; then
+            RESOLVED_TAG="$TAG_INPUT"
+          elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            RESOLVED_TAG="${{ github.ref_name }}"
+          else
+            RESOLVED_TAG="v1.0.0+1"
+          fi
+          echo "tag_name=$RESOLVED_TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Download Android artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: biocosteo-apk
+          path: release_assets/android
+
+      - name: Download Windows artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: biocostos-windows-release
+          path: release_assets/windows
+
+      - name: Create or update GitHub Release and upload assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.tag_name }}
+          name: BioCostos ${{ steps.tag.outputs.tag_name }}
+          files: |
+            release_assets/android/BioCostos-Android.apk
+            release_assets/windows/BioCostos-Windows.zip
+          draft: false
+          prerelease: false
