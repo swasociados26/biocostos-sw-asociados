@@ -1,4 +1,4 @@
- name: Build & Release Android APK & Windows
+name: Build & Release Android APK & Windows
 
 on:
   workflow_dispatch:
