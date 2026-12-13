@@ -55,66 +55,16 @@ class ConvenioObraSocial {
 
 class CatalogoNBU {
   static const List<ItemNomenclador> practicasBase = [
-    ItemNomenclador(
-      codigo: '412',
-      nombre: 'Hemograma Completo',
-      area: 'Hematología',
-      ubReferencia: 6.0,
-    ),
-    ItemNomenclador(
-      codigo: '475',
-      nombre: 'Glucemia',
-      area: 'Química Clínica',
-      ubReferencia: 2.0,
-    ),
-    ItemNomenclador(
-      codigo: '898',
-      nombre: 'Uremia',
-      area: 'Química Clínica',
-      ubReferencia: 2.0,
-    ),
-    ItemNomenclador(
-      codigo: '286',
-      nombre: 'Creatinina en suero',
-      area: 'Química Clínica',
-      ubReferencia: 2.0,
-    ),
-    ItemNomenclador(
-      codigo: '234',
-      nombre: 'Colesterol Total',
-      area: 'Química Clínica',
-      ubReferencia: 2.5,
-    ),
-    ItemNomenclador(
-      codigo: '884',
-      nombre: 'Triglicéridos',
-      area: 'Química Clínica',
-      ubReferencia: 3.0,
-    ),
-    ItemNomenclador(
-      codigo: '711',
-      nombre: 'Orina Completa',
-      area: 'Uroanálisis',
-      ubReferencia: 3.5,
-    ),
-    ItemNomenclador(
-      codigo: '912',
-      nombre: 'Tiempo de Protrombina (TP / Quick)',
-      area: 'Hemostasia',
-      ubReferencia: 3.5,
-    ),
-    ItemNomenclador(
-      codigo: '518',
-      nombre: 'Hepatograma Completo',
-      area: 'Química Clínica',
-      ubReferencia: 8.0,
-    ),
-    ItemNomenclador(
-      codigo: '901',
-      nombre: 'TSH Ultrasensible',
-      area: 'Endocrinología',
-      ubReferencia: 7.5,
-    ),
+    ItemNomenclador(codigo: '475', nombre: 'Hemograma Completo', area: 'Hematología', ubReferencia: 5.0),
+    ItemNomenclador(codigo: '412', nombre: 'Glucemia', area: 'Química Clínica', ubReferencia: 2.0),
+    ItemNomenclador(codigo: '902', nombre: 'Uremia', area: 'Química Clínica', ubReferencia: 2.0),
+    ItemNomenclador(codigo: '192', nombre: 'Creatinina en suero', area: 'Química Clínica', ubReferencia: 3.0),
+    ItemNomenclador(codigo: '174', nombre: 'Colesterol Total', area: 'Química Clínica', ubReferencia: 2.0),
+    ItemNomenclador(codigo: '876', nombre: 'Triglicéridos', area: 'Química Clínica', ubReferencia: 2.5),
+    ItemNomenclador(codigo: '711', nombre: 'Orina Completa', area: 'Uroanálisis', ubReferencia: 5.0),
+    ItemNomenclador(codigo: '771', nombre: 'Tiempo de Protrombina (TP / Quick)', area: 'Hemostasia', ubReferencia: 3.0),
+    ItemNomenclador(codigo: '481', nombre: 'Hepatograma', area: 'Química Clínica', ubReferencia: 6.0),
+    ItemNomenclador(codigo: '865', nombre: 'TSH', area: 'Endocrinología', ubReferencia: 9.0),
   ];
 
   static ItemNomenclador? buscarPorCodigo(String codigo) {
