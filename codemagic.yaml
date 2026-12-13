@@ -1,0 +1,106 @@
+# Compilación en Codemagic (https://codemagic.io). Se ejecuta a mano: "Start new build".
+# - android-apk: usa Mac M2 -> entra en los 500 minutos gratis por mes de la cuenta personal.
+# - windows-exe: usa una máquina Windows -> Codemagic la cobra por minuto (hay que activar la facturación).
+workflows:
+  android-apk:
+    name: BioCostos Android (APK)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      flutter: 3.24.0
+      java: 17
+    scripts:
+      - name: Instalar Android SDK 35 y NDK
+        script: |
+          SDKM="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null 2>&1 || true
+          "$SDKM" "platforms;android-35" "build-tools;35.0.0" "ndk;26.1.10909125" || true
+      - name: Regenerar proyecto Android y aplicar ajustes
+        script: |
+          rm -rf android ~/.gradle/caches/transforms-*
+          flutter create --platforms=android --org com.swasociados --project-name bio_costeo_sw .
+          python3 - << 'EOF'
+          from pathlib import Path
+          import re
+
+          wrapper_path = Path("android/gradle/wrapper/gradle-wrapper.properties")
+          if wrapper_path.exists():
+              w = wrapper_path.read_text(encoding="utf-8")
+              w = re.sub(
+                  r"(distributionUrl=).*(\r?\n|$)",
+                  r"\1https\\://services.gradle.org/distributions/gradle-8.9-all.zip\2",
+                  w,
+              )
+              wrapper_path.write_text(w, encoding="utf-8")
+
+          settings_path = Path("android/settings.gradle")
+          if settings_path.exists():
+              s = settings_path.read_text(encoding="utf-8")
+              s = re.sub(
+                  r'(id\s+["\']com\.android\.application["\']\s+version\s+["\'])[0-9.]+(["\'])',
+                  r'\g<1>8.5.2\g<2>',
+                  s,
+              )
+              s = re.sub(
+                  r'(id\s+["\']org\.jetbrains\.kotlin\.android["\']\s+version\s+["\'])[0-9.]+(["\'])',
+                  r'\g<1>1.9.24\g<2>',
+                  s,
+              )
+              settings_path.write_text(s, encoding="utf-8")
+
+          app_gradle = Path("android/app/build.gradle")
+          if app_gradle.exists():
+              a = app_gradle.read_text(encoding="utf-8")
+              a = re.sub(
+                  r"(compileSdk(?:Version)?\s*=?\s*)[^\r\n]+",
+                  r"\g<1>35",
+                  a,
+              )
+              a = re.sub(
+                  r"(targetSdk(?:Version)?\s*=?\s*)[^\r\n]+",
+                  r"\g<1>35",
+                  a,
+              )
+              if re.search(r"\bndkVersion\b", a):
+                  a = re.sub(
+                      r"(ndkVersion\s*=?\s*)[^\r\n]+",
+                      r'\g<1>"26.1.10909125"',
+                      a,
+                  )
+              else:
+                  a = re.sub(
+                      r"(android\s*\{)",
+                      r'\1\n    ndkVersion = "26.1.10909125"',
+                      a,
+                      count=1,
+                  )
+              app_gradle.write_text(a, encoding="utf-8")
+          EOF
+          cp -r branding/android/res/. android/app/src/main/res/
+      - name: Dependencias
+        script: flutter pub get
+      - name: Compilar APK
+        script: flutter build apk --release
+    artifacts:
+      - build/app/outputs/flutter-apk/app-release.apk
+
+  windows-exe:
+    name: BioCostos Windows (EXE) - requiere facturacion activada
+    instance_type: windows_x2
+    max_build_duration: 60
+    environment:
+      flutter: 3.24.0
+    scripts:
+      - name: Crear archivos de Windows e icono
+        script: |
+          flutter config --enable-windows-desktop
+          flutter create --platforms=windows --org com.swasociados --project-name bio_costeo_sw .
+          powershell -NoProfile -Command "Copy-Item -Force 'branding\windows\app_icon.ico' 'windows\runner\resources\app_icon.ico'"
+      - name: Dependencias
+        script: flutter pub get
+      - name: Compilar Windows
+        script: flutter build windows --release
+      - name: Comprimir
+        script: powershell -NoProfile -Command "Compress-Archive -Path 'build\windows\x64\runner\Release\*' -DestinationPath 'BioCostos-Windows.zip' -Force"
+    artifacts:
+      - BioCostos-Windows.zip
