@@ -9,6 +9,7 @@ import 'screens/practicas_screen.dart';
 import 'screens/previsiones_screen.dart';
 import 'screens/manual_screen.dart';
 import 'screens/tablero_kpi_nbu_screen.dart';
+import 'screens/tendencias_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -138,6 +139,10 @@ class _MainLayoutState extends State<MainLayout> {
         incidentes: _incidentes,
         onChanged: () => setState(() {}),
       ),
+      TendenciasScreen(
+        determinaciones: _determinaciones,
+        config: _config,
+      ),
     ];
 
     return Scaffold(
@@ -171,6 +176,11 @@ class _MainLayoutState extends State<MainLayout> {
             icon: Icon(Icons.shield_outlined),
             activeIcon: Icon(Icons.shield),
             label: 'Contingencias',
+          ),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.show_chart),
+            activeIcon: Icon(Icons.show_chart),
+            label: 'Tendencias',
           ),
         ],
       ),
