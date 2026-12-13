@@ -1,9 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
+import 'package:intl/intl.dart' show DateFormat, NumberFormat;
 import 'package:path_provider/path_provider.dart';
 
 import '../models/models.dart';
@@ -1047,7 +1048,7 @@ class _LineChartPainter extends CustomPainter {
       {double size = 10, Color color = const Color(0xFF64748B), int align = 0}) {
     final tp = TextPainter(
       text: TextSpan(text: t, style: TextStyle(fontSize: size, color: color)),
-      textDirection: TextDirection.ltr,
+      textDirection: ui.TextDirection.ltr,
     )..layout();
     double dx = pos.dx;
     if (align == 1) dx = pos.dx - tp.width / 2;
