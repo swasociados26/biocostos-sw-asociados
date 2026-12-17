@@ -150,6 +150,8 @@ class _PracticasScreenState extends State<PracticasScreen> {
   String _filtroArea = 'Todas';
   late List<Determinacion> _items;
   String? _mensajeImportacion;
+  List<ObraSocialPago> _osConUb = [];
+  Map<String, double> _ubGuardadas = {};
   bool _importando = false;
 
   final List<_ListaHistorica> _historialListas = [];
@@ -160,6 +162,7 @@ class _PracticasScreenState extends State<PracticasScreen> {
     super.initState();
     _items = List<Determinacion>.from(widget.determinaciones);
     _cargarHistorialLocal();
+    _cargarObrasYUb();
   }
 
   @override
@@ -168,6 +171,7 @@ class _PracticasScreenState extends State<PracticasScreen> {
     // Se resincroniza siempre: la lista del padre es la misma instancia y también
     // se modifica desde otras pantallas (tablero NBU) o al cargar datos guardados.
     _items = List<Determinacion>.from(widget.determinaciones);
+    _cargarObrasYUb();
   }
 
   Future<File> _getHistorialFile() async {
@@ -960,6 +964,7 @@ class _PracticasScreenState extends State<PracticasScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             const Divider(),
+                            _seccionRentabilidadOs(item, formatCurrency),
                             _filaDetalle(
                                 'Costo Real Unitario (CPD)',
                                 formatCurrency
@@ -1140,6 +1145,158 @@ class _PracticasScreenState extends State<PracticasScreen> {
     );
   }
 
+  Future<void> _cargarObrasYUb() async {
+    final os = (await ObraSocialPago.cargarTodas())
+        .where((o) => o.valorUb > 0)
+        .toList();
+    final ub = <String, double>{};
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final f = File('${dir.path}/biocostos_ub_determinaciones.json');
+      if (await f.exists()) {
+        final d = jsonDecode(await f.readAsString());
+        if (d is Map) {
+          d.forEach((k, v) {
+            final n = v is num
+                ? v.toDouble()
+                : (double.tryParse(v.toString().replaceAll(',', '.')) ?? 0.0);
+            if (n > 0) ub[k.toString()] = n;
+          });
+        }
+      }
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      _osConUb = os;
+      _ubGuardadas = ub;
+    });
+  }
+
+  /// UB de la práctica: la cargada a mano o, si no hay, la del nomenclador
+  /// (por el código que va al inicio del nombre, o por el nombre).
+  double _ubDe(Determinacion d) {
+    final g = _ubGuardadas[d.id];
+    if (g != null && g > 0) return g;
+    final m = RegExp(r'^\s*([0-9]+)').firstMatch(d.nombre);
+    if (m != null) {
+      final e = NomencladorBioquimico.buscarPorCodigo(m.group(1) ?? '');
+      if (e != null) return e.ub;
+    }
+    final e2 = NomencladorBioquimico.buscarPorNombre(d.nombre);
+    return e2 != null ? e2.ub : 0.0;
+  }
+
+  Widget _seccionRentabilidadOs(Determinacion item, NumberFormat fmt) {
+    final ub = _ubDe(item);
+    final costo = item.costoTotalUnit(widget.config);
+    final infl = widget.config.inflacionInsumosMensual;
+    final filas = <Widget>[];
+
+    if (_osConUb.isEmpty) {
+      filas.add(Text(
+        'Cargá obras sociales con su valor de UB en la pestaña "Obras soc." y acá vas a ver la rentabilidad de esta práctica con cada una.',
+        style: TextStyle(fontSize: 11, color: Colors.blueGrey.shade600),
+      ));
+    } else if (ub <= 0) {
+      filas.add(Text(
+        'Ingresá las UB de esta práctica (casillero de arriba) para calcular su rentabilidad con cada obra social.',
+        style: TextStyle(fontSize: 11, color: Colors.blueGrey.shade600),
+      ));
+    } else {
+      for (final o in _osConUb) {
+        final deb =
+            o.debitoPct < 0 ? 0.0 : (o.debitoPct > 100 ? 100.0 : o.debitoPct);
+        final neto = ub * o.valorUb * (1.0 - deb / 100.0);
+        final factor = math.pow(
+            1.0 + (infl.isFinite ? infl : 0.0) / 100.0, o.plazoDias / 30.0);
+        final real = factor > 0 ? neto / factor : neto;
+        final mNom = neto > 0 ? (neto - costo) / neto * 100.0 : 0.0;
+        final mReal = real > 0 ? (real - costo) / real * 100.0 : 0.0;
+        final c = mReal >= 25
+            ? SWTheme.successGreen
+            : (mReal >= 5 ? SWTheme.alertOrange : SWTheme.dangerRed);
+        filas.add(Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(o.obraSocial,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.bold)),
+                    Text(
+                      'Cobra ${fmt.format(neto)}  ·  ${o.plazoDias} días',
+                      style: TextStyle(
+                          fontSize: 10, color: Colors.blueGrey.shade600),
+                    ),
+                  ],
+                ),
+              ),
+              Text(
+                '${mNom.toStringAsFixed(1)} %  ·  real ${mReal.toStringAsFixed(1)} %',
+                style: TextStyle(
+                    fontSize: 12, fontWeight: FontWeight.bold, color: c),
+              ),
+            ],
+          ),
+        ));
+      }
+    }
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.blueGrey.shade200),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Rentabilidad por obra social',
+                  style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      color: SWTheme.primaryNavy),
+                ),
+              ),
+              SizedBox(
+                width: 84,
+                child: TextFormField(
+                  key: ValueKey('ubcat-${item.id}-${ub.toStringAsFixed(2)}'),
+                  initialValue: ub > 0 ? ub.toString() : '',
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  textAlign: TextAlign.right,
+                  decoration:
+                      const InputDecoration(labelText: 'UB', isDense: true),
+                  onFieldSubmitted: (v) async {
+                    final n = double.tryParse(v.trim().replaceAll(',', '.')) ?? 0.0;
+                    if (n > 0) {
+                      await _guardarUbDeterminacion(item.id, n);
+                      if (!mounted) return;
+                      setState(() => _ubGuardadas[item.id] = n);
+                    }
+                  },
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          ...filas,
+        ],
+      ),
+    );
+  }
+
   Future<void> _abrirFormulario(
     BuildContext context,
     Determinacion? editando, {
@@ -1150,7 +1307,7 @@ class _PracticasScreenState extends State<PracticasScreen> {
         .where((o) => o.valorUb > 0)
         .toList();
     if (!mounted) return;
-    showDialog(
+    await showDialog(
       context: context,
       builder: (ctx) => Dialog(
         insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 24),
@@ -1181,6 +1338,7 @@ class _PracticasScreenState extends State<PracticasScreen> {
         ),
       ),
     );
+    if (mounted) _cargarObrasYUb();
   }
 }
 
@@ -2062,6 +2220,43 @@ class _FormularioDeterminacionState extends State<_FormularioDeterminacion> {
               padding: const EdgeInsets.only(top: 2),
               child: Text(lineaReal, style: const TextStyle(fontSize: 11)),
             ),
+          if (_modoNbu && _val(_ubCtrl) > 0 && widget.obrasSociales.isNotEmpty) ...[
+            const Divider(height: 14),
+            const Text('Con cada obra social',
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 2),
+            for (final o in widget.obrasSociales)
+              Builder(builder: (context) {
+                final deb = o.debitoPct < 0
+                    ? 0.0
+                    : (o.debitoPct > 100 ? 100.0 : o.debitoPct);
+                final neto = _val(_ubCtrl) * o.valorUb * (1.0 - deb / 100.0);
+                final mo = neto > 0 ? (neto - costo) / neto * 100.0 : 0.0;
+                final cc = mo >= 25
+                    ? SWTheme.successGreen
+                    : (mo >= 5 ? SWTheme.alertOrange : SWTheme.dangerRed);
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 1),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Text(o.obraSocial,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 11)),
+                      ),
+                      Text(
+                        '${m(neto)}  ·  ${mo.toStringAsFixed(1)} %',
+                        style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: cc),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+          ],
         ],
       ),
     );
@@ -2718,6 +2913,7 @@ class _FormularioDeterminacionState extends State<_FormularioDeterminacion> {
                 _consumiblesCtrl,
                 _repeticionCtrl,
                 _arancelCtrl,
+                _ubCtrl,
                 ..._reactivos.expand((r) => [r.precioEnvase, r.rendimientoTests]),
               ]),
               builder: (context, _) => _vistaPreviaRentabilidad(),

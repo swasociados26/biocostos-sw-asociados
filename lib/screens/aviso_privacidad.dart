@@ -1,26 +1,27 @@
 import 'package:flutter/material.dart';
 
-const String kAvisoPrivacidad = '''AVISO DE PRIVACIDAD - BioCostos (versión de prueba)
+const String kAvisoPrivacidad = '''AVISO DE PRIVACIDAD - BioCostos
 
 Responsable: SW ASOCIADOS.
 Contacto: swasociados26@gmail.com
 
 QUÉ DATOS PEDIMOS
-Nombre y apellido, correo electrónico y teléfono. Son obligatorios para registrarte y usar esta versión de prueba. No pedimos ni guardamos datos de pacientes.
+Nombre y apellido, correo electrónico y teléfono. Son obligatorios para registrarte y usar la aplicación. No pedimos ni guardamos datos de pacientes.
 
 PARA QUÉ LOS USAMOS
-Únicamente para contactarte por BioCostos: coordinar la prueba, recibir tus comentarios, avisarte de mejoras y brindarte soporte. No vendemos ni cedemos tus datos a terceros.
+Únicamente para contactarte por BioCostos: coordinar el uso de la aplicación, recibir tus comentarios, avisarte de novedades y mejoras y brindarte soporte. No vendemos ni cedemos tus datos a terceros.
 
 DÓNDE SE GUARDAN
-En una planilla de Google (servicio con servidores ubicados fuera de la Argentina), con acceso restringido al responsable. Lo que cargues en la aplicación (determinaciones, precios, obras sociales, configuración) queda solo en tu equipo y no se envía.
+En un servicio de almacenamiento en la nube de un proveedor tecnológico, cuyos servidores pueden estar ubicados fuera de la Argentina, con acceso restringido al responsable. Lo que cargues en la aplicación (determinaciones, precios, obras sociales, configuración) queda solo en tu equipo y no se envía.
 
 TUS DERECHOS
 Podés acceder a tus datos, rectificarlos o pedir su supresión, en forma gratuita, escribiendo a swasociados26@gmail.com. También podés borrar el registro guardado en este equipo desde la pantalla de ingreso.
 
 CONSERVACIÓN
-Hasta que pidas la baja o finalice la etapa de prueba.
+Hasta que pidas la baja o hasta que dejen de ser necesarios para los fines indicados.
 
 La Agencia de Acceso a la Información Pública, en su carácter de Órgano de Control de la Ley N° 25.326, tiene la atribución de atender las denuncias y reclamos que interpongan quienes resulten afectados en sus derechos por incumplimiento de las normas vigentes en materia de protección de datos personales.''';
+
 
 Future<void> mostrarAvisoPrivacidad(BuildContext context) {
   return showDialog<void>(

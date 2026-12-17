@@ -13,7 +13,7 @@ class RegistroService {
   static const String clave = 'swa-da97301608c3106d';
 
   /// Versión del texto del aviso de privacidad que aceptó la persona.
-  static const String versionAviso = '2026-12-v1';
+  static const String versionAviso = '2026-12-v2';
 
   static bool get configurado => urlRegistro.isNotEmpty;
 
