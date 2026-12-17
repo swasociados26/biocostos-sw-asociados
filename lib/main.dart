@@ -1,5 +1,9 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'models/models.dart';
 import 'theme/app_theme.dart';
@@ -9,6 +13,7 @@ import 'screens/practicas_screen.dart';
 import 'screens/previsiones_screen.dart';
 import 'screens/manual_screen.dart';
 import 'screens/tablero_kpi_nbu_screen.dart';
+import 'screens/obras_sociales_screen.dart';
 import 'screens/tendencias_screen.dart';
 
 void main() {
@@ -54,6 +59,82 @@ class _MainLayoutState extends State<MainLayout> {
   final List<Determinacion> _determinaciones = [];
   final List<IncidenteContingencia> _incidentes = [];
 
+  @override
+  void initState() {
+    super.initState();
+    _cargarDatosGuardados();
+  }
+
+  Future<File> _archivoDatos(String nombre) async {
+    final dir = await getApplicationDocumentsDirectory();
+    return File('${dir.path}/$nombre');
+  }
+
+  Future<void> _cargarDatosGuardados() async {
+    try {
+      final dets = <Determinacion>[];
+      final incs = <IncidenteContingencia>[];
+
+      final fd = await _archivoDatos('biocostos_determinaciones.json');
+      if (await fd.exists()) {
+        final data = jsonDecode(await fd.readAsString());
+        if (data is List) {
+          for (final e in data) {
+            if (e is Map) {
+              dets.add(Determinacion.fromJson(Map<String, dynamic>.from(e)));
+            }
+          }
+        }
+      }
+
+      final fi = await _archivoDatos('biocostos_incidentes.json');
+      if (await fi.exists()) {
+        final data = jsonDecode(await fi.readAsString());
+        if (data is List) {
+          for (final e in data) {
+            if (e is Map) {
+              incs.add(
+                  IncidenteContingencia.fromJson(Map<String, dynamic>.from(e)));
+            }
+          }
+        }
+      }
+
+      final fc = await _archivoDatos('biocostos_config.json');
+      if (await fc.exists()) {
+        final data = jsonDecode(await fc.readAsString());
+        if (data is Map) {
+          _config.cargarDesdeJson(Map<String, dynamic>.from(data));
+        }
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _determinaciones
+          ..clear()
+          ..addAll(dets);
+        _incidentes
+          ..clear()
+          ..addAll(incs);
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _guardarDatos() async {
+    try {
+      final fd = await _archivoDatos('biocostos_determinaciones.json');
+      await fd.writeAsString(
+          jsonEncode(_determinaciones.map((d) => d.toJson()).toList()),
+          flush: true);
+      final fi = await _archivoDatos('biocostos_incidentes.json');
+      await fi.writeAsString(
+          jsonEncode(_incidentes.map((i) => i.toJson()).toList()),
+          flush: true);
+      final fc = await _archivoDatos('biocostos_config.json');
+      await fc.writeAsString(jsonEncode(_config.toJson()), flush: true);
+    } catch (_) {}
+  }
+
   void _onGuardarDeterminacion(Determinacion d) {
     setState(() {
       final idx = _determinaciones.indexWhere((x) => x.id == d.id);
@@ -63,12 +144,14 @@ class _MainLayoutState extends State<MainLayout> {
         _determinaciones.add(d);
       }
     });
+    _guardarDatos();
   }
 
   void _onEliminarDeterminacion(String id) {
     setState(() {
       _determinaciones.removeWhere((x) => x.id == id);
     });
+    _guardarDatos();
   }
 
   Future<void> _abrirTableroNbu() async {
@@ -137,12 +220,16 @@ class _MainLayoutState extends State<MainLayout> {
       _ContingenciasTab(
         config: _config,
         incidentes: _incidentes,
-        onChanged: () => setState(() {}),
+        onChanged: () {
+          setState(() {});
+          _guardarDatos();
+        },
       ),
       TendenciasScreen(
         determinaciones: _determinaciones,
         config: _config,
       ),
+      const ObrasSocialesScreen(),
     ];
 
     return Scaffold(
@@ -155,7 +242,10 @@ class _MainLayoutState extends State<MainLayout> {
         type: BottomNavigationBarType.fixed,
         selectedItemColor: SWTheme.primaryNavy,
         unselectedItemColor: Colors.blueGrey.shade500,
-        onTap: (idx) => setState(() => _indiceActual = idx),
+        onTap: (idx) {
+          _guardarDatos();
+          setState(() => _indiceActual = idx);
+        },
         items: const [
           BottomNavigationBarItem(
             icon: Icon(Icons.dashboard_outlined),
@@ -181,6 +271,11 @@ class _MainLayoutState extends State<MainLayout> {
             icon: Icon(Icons.show_chart),
             activeIcon: Icon(Icons.show_chart),
             label: 'Tendencias',
+          ),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.health_and_safety_outlined),
+            activeIcon: Icon(Icons.health_and_safety),
+            label: 'Obras soc.',
           ),
         ],
       ),

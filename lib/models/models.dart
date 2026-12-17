@@ -1,3 +1,15 @@
+/// Convierte a double de forma segura (acepta números o textos; nunca devuelve NaN/infinito).
+double _numSeguro(dynamic raw) {
+  if (raw == null) return 0.0;
+  if (raw is num) {
+    final d = raw.toDouble();
+    return d.isFinite ? d : 0.0;
+  }
+  final s = raw.toString().trim().replaceAll(',', '.');
+  final d = double.tryParse(s) ?? 0.0;
+  return d.isFinite ? d : 0.0;
+}
+
 class LabConfig {
   double costosFijosMes;
   double costoCceMes;
@@ -16,6 +28,29 @@ class LabConfig {
     required this.pctDebitosEstimados,
     required this.inflacionInsumosMensual,
   });
+
+  Map<String, dynamic> toJson() => {
+        'costosFijosMes': costosFijosMes,
+        'costoCceMes': costoCceMes,
+        'volumenTotalMes': volumenTotalMes,
+        'pctContingencia': pctContingencia,
+        'diasCobroPromedio': diasCobroPromedio,
+        'pctDebitosEstimados': pctDebitosEstimados,
+        'inflacionInsumosMensual': inflacionInsumosMensual,
+      };
+
+  void cargarDesdeJson(Map<String, dynamic> j) {
+    double g(String k, double porDefecto) =>
+        j[k] == null ? porDefecto : _numSeguro(j[k]);
+    costosFijosMes = g('costosFijosMes', costosFijosMes);
+    costoCceMes = g('costoCceMes', costoCceMes);
+    volumenTotalMes = g('volumenTotalMes', volumenTotalMes);
+    pctContingencia = g('pctContingencia', pctContingencia);
+    diasCobroPromedio = g('diasCobroPromedio', diasCobroPromedio);
+    pctDebitosEstimados = g('pctDebitosEstimados', pctDebitosEstimados);
+    inflacionInsumosMensual =
+        g('inflacionInsumosMensual', inflacionInsumosMensual);
+  }
 
   double get costoFijoUnit {
     if (!costosFijosMes.isFinite ||
@@ -64,6 +99,35 @@ class Determinacion {
     required this.arancelCobrado,
     required this.volumenMensualEstimado,
   });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'nombre': nombre,
+        'area': area,
+        'precioKit': precioKit,
+        'detNominales': detNominales,
+        'consumoCalibracion': consumoCalibracion,
+        'consumoCci': consumoCci,
+        'costoConsumibles': costoConsumibles,
+        'tasaRepeticionPct': tasaRepeticionPct,
+        'arancelCobrado': arancelCobrado,
+        'volumenMensualEstimado': volumenMensualEstimado,
+      };
+
+  factory Determinacion.fromJson(Map<String, dynamic> j) => Determinacion(
+        id: (j['id'] ?? '').toString(),
+        nombre: (j['nombre'] ?? '').toString(),
+        area: (j['area'] ?? 'Otros').toString(),
+        precioKit: _numSeguro(j['precioKit']),
+        detNominales: _numSeguro(j['detNominales']),
+        consumoCalibracion: _numSeguro(j['consumoCalibracion']),
+        consumoCci: _numSeguro(j['consumoCci']),
+        costoConsumibles: _numSeguro(j['costoConsumibles']),
+        tasaRepeticionPct: _numSeguro(j['tasaRepeticionPct']),
+        arancelCobrado: _numSeguro(j['arancelCobrado']),
+        volumenMensualEstimado:
+            _numSeguro(j['volumenMensualEstimado']).toInt(),
+      );
 
   double _finito(double v, [double fallback = 0.0]) => v.isFinite ? v : fallback;
 
@@ -115,14 +179,16 @@ class Determinacion {
     return _finito((margenUnit(config) / arancel) * 100.0);
   }
 
+  /// Determinaciones por mes que haría falta de ESTA práctica para cubrir toda la
+  /// estructura fija y de calidad (con contingencia incluida), tomando su costo
+  /// variable (reactivo + descartables) y su arancel. En ese punto el margen es 0.
   double puntoEquilibrio(LabConfig config) {
     final arancel = _finito(arancelCobrado);
-    final contribucionMarginal = arancel -
-        (costoReactivoUnit +
-            _finito(costoConsumibles) +
-            contingenciaUnit(config));
+    final factor = 1.0 + (_finito(config.pctContingencia) / 100.0);
+    final contribucionMarginal =
+        arancel - ((costoReactivoUnit + _finito(costoConsumibles)) * factor);
     final fijosTotalesMes =
-        _finito(config.costosFijosMes) + _finito(config.costoCceMes);
+        (_finito(config.costosFijosMes) + _finito(config.costoCceMes)) * factor;
     if (!contribucionMarginal.isFinite || contribucionMarginal <= 0) {
       return 0.0;
     }
@@ -166,6 +232,23 @@ class IncidenteContingencia {
     required this.fecha,
     required this.tipo,
   });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'descripcion': descripcion,
+        'monto': monto,
+        'fecha': fecha.toIso8601String(),
+        'tipo': tipo,
+      };
+
+  factory IncidenteContingencia.fromJson(Map<String, dynamic> j) =>
+      IncidenteContingencia(
+        id: (j['id'] ?? '').toString(),
+        descripcion: (j['descripcion'] ?? '').toString(),
+        monto: _numSeguro(j['monto']),
+        fecha: DateTime.tryParse((j['fecha'] ?? '').toString()) ?? DateTime.now(),
+        tipo: (j['tipo'] ?? '').toString(),
+      );
 }
 
 class ItemListaPrecio {

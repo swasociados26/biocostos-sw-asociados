@@ -23,6 +23,8 @@ $t = $t -replace '(ndkVersion\s*=?\s*)[^\r\n]+', '${1}"26.1.10909125"'
 Set-Content $g $t -NoNewline
 
 Copy-Item -Recurse -Force "branding\android\res\*" "android\app\src\main\res\"
+$m = "android\app\src\main\AndroidManifest.xml"
+(Get-Content $m -Raw) -replace 'android:label="[^"]*"', 'android:label="BioCostos"' | Set-Content $m -NoNewline
 flutter pub get
 flutter build apk --release
 Copy-Item -Force "build\app\outputs\flutter-apk\app-release.apk" "BioCostos-Android.apk"

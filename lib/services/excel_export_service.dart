@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:io';
 import 'package:excel/excel.dart';
 import 'package:intl/intl.dart';
@@ -113,7 +114,7 @@ class ExcelExportService {
     double saldoAcum = 0;
 
     for (int m = 1; m <= 6; m++) {
-      final inflacionFactor = 1 + ((m - 1) * (config.inflacionInsumosMensual / 100.0));
+      final inflacionFactor = math.pow(1 + (config.inflacionInsumosMensual / 100.0), m - 1).toDouble();
       final egresoMes = (egresoInsumosBase * inflacionFactor) + egresoFijoBase;
       final ingresoMes = factBase * (1.0 - (config.pctDebitosEstimados / 100.0));
       final flujoMes = ingresoMes - egresoMes;

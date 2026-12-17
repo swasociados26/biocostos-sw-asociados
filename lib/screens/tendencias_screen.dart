@@ -22,6 +22,8 @@ const String _archivoMensual = 'biocostos_historial_mensual.json';
 const String _archivoListas = 'biocostos_historial_listas.json';
 const String _archivoObrasSociales = 'biocostos_obras_sociales_pagos.json';
 const String _archivoUb = 'biocostos_ub_determinaciones.json';
+const String _archivoCfg = 'biocostos_tendencias_cfg.json';
+const String _archivoSnap = 'biocostos_snapshots.json';
 
 double _num(dynamic v) {
   if (v == null) return 0.0;
@@ -60,12 +62,41 @@ class _RegistroMensual {
       );
 }
 
+String _norm(String s) {
+  var t = s.toLowerCase();
+  const conTilde = 'áàäâéèëêíìïîóòöôúùüûñ';
+  const sinTilde = 'aaaaeeeeiiiioooouuuun';
+  for (var i = 0; i < conTilde.length; i++) {
+    t = t.replaceAll(conTilde[i], sinTilde[i]);
+  }
+  return t.replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
+}
+
+class _Aumento {
+  final String nombre;
+  final double pct;
+  final String desde;
+  final String hasta;
+  final double precio0;
+  final double precio1;
+
+  _Aumento({
+    required this.nombre,
+    required this.pct,
+    required this.desde,
+    required this.hasta,
+    required this.precio0,
+    required this.precio1,
+  });
+}
+
 class _OsPago {
   final String nombre;
   final String tipo;
   final double valorUb;
   final double debitoPct;
   final int plazoDias;
+  final String formaPago;
 
   _OsPago({
     required this.nombre,
@@ -73,6 +104,7 @@ class _OsPago {
     required this.valorUb,
     required this.debitoPct,
     required this.plazoDias,
+    this.formaPago = '',
   });
 }
 
@@ -111,6 +143,11 @@ class _TendenciasScreenState extends State<TendenciasScreen>
 
   String? _insumoSel;
   int _osIdx = 0;
+  double _meta = 25.0;
+  double _simReactivos = 0.0;
+  double _simUb = 0.0;
+  Map<String, dynamic> _snapshots = {};
+  int _ultimoSnapshotN = -1;
 
   final TextEditingController _mesCtrl = TextEditingController();
   final TextEditingController _ubCtrl = TextEditingController();
@@ -131,7 +168,7 @@ class _TendenciasScreenState extends State<TendenciasScreen>
   @override
   void initState() {
     super.initState();
-    _tab = TabController(length: 3, vsync: this);
+    _tab = TabController(length: 4, vsync: this);
     _mesCtrl.text = DateFormat('yyyy-MM').format(DateTime.now());
     _cargar();
   }
@@ -171,6 +208,8 @@ class _TendenciasScreenState extends State<TendenciasScreen>
     final l = await _leerJson(_archivoListas);
     final o = await _leerJson(_archivoObrasSociales);
     final u = await _leerJson(_archivoUb);
+    final cfgJson = await _leerJson(_archivoCfg);
+    final snapJson = await _leerJson(_archivoSnap);
 
     final mensual = <_RegistroMensual>[];
     if (m is List) {
@@ -205,6 +244,7 @@ class _TendenciasScreenState extends State<TendenciasScreen>
           valorUb: valorUb,
           debitoPct: _num(e['debitoPct']),
           plazoDias: _num(e['plazoDias']).round(),
+          formaPago: (e['formaPago'] ?? '').toString(),
         ));
       }
     }
@@ -217,8 +257,22 @@ class _TendenciasScreenState extends State<TendenciasScreen>
       });
     }
 
+    var meta = 25.0;
+    if (cfgJson is Map) {
+      final v = _num(cfgJson['meta']);
+      if (v > 0 && v < 100) meta = v;
+    }
+    final snaps = <String, dynamic>{};
+    if (snapJson is Map) {
+      snapJson.forEach((k, v) {
+        snaps[k.toString()] = v;
+      });
+    }
+
     if (!mounted) return;
     setState(() {
+      _meta = meta;
+      _snapshots = snaps;
       _mensual = mensual;
       _listas = listas;
       _os = osList;
@@ -227,6 +281,7 @@ class _TendenciasScreenState extends State<TendenciasScreen>
       if (_osIdx >= _os.length) _osIdx = 0;
       _cargando = false;
     });
+    _registrarSnapshot();
   }
 
   Future<void> _guardarMensual() async {
@@ -283,7 +338,7 @@ class _TendenciasScreenState extends State<TendenciasScreen>
 
   Color _colorMargen(double? m) {
     if (m == null) return Colors.blueGrey;
-    if (m >= 25) return SWTheme.successGreen;
+    if (m >= _meta) return SWTheme.successGreen;
     if (m >= 5) return SWTheme.alertOrange;
     return SWTheme.dangerRed;
   }
@@ -291,6 +346,14 @@ class _TendenciasScreenState extends State<TendenciasScreen>
   String _pct(double? v) => v == null ? '–' : '${v.toStringAsFixed(1)} %';
 
   // -------------------------------- UI ------------------------------------
+
+  @override
+  void didUpdateWidget(covariant TendenciasScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_cargando && widget.determinaciones.length != _ultimoSnapshotN) {
+      _registrarSnapshot();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -313,6 +376,7 @@ class _TendenciasScreenState extends State<TendenciasScreen>
             Tab(text: 'Resumen'),
             Tab(text: 'Evolución'),
             Tab(text: 'Obras sociales'),
+            Tab(text: 'Simulador'),
           ],
         ),
       ),
@@ -324,6 +388,7 @@ class _TendenciasScreenState extends State<TendenciasScreen>
                 _tabResumen(),
                 _tabEvolucion(),
                 _tabObrasSociales(),
+                _tabSimulador(),
               ],
             ),
     );
@@ -476,6 +541,9 @@ class _TendenciasScreenState extends State<TendenciasScreen>
             ],
           ),
         ),
+        _tarjetaProyeccion(dets),
+        _tarjetaCompras(dets),
+        _tarjetaMeta(),
       ],
     );
   }
@@ -542,6 +610,8 @@ class _TendenciasScreenState extends State<TendenciasScreen>
       children: [
         _tarjetaUbInflacion(),
         _tarjetaPrecioInsumo(),
+        _tarjetaAumentos(),
+        _tarjetaSnapshots(),
       ],
     );
   }
@@ -828,7 +898,7 @@ class _TendenciasScreenState extends State<TendenciasScreen>
     }
     if (_os.isEmpty) {
       return _vacio(
-          'No hay obras sociales con valor UB cargado. Agregalas en Catálogo, pestaña Obras Sociales, indicando el valor UB, el % de débito y el plazo de pago, y volvé a tocar actualizar.');
+          'No hay obras sociales con valor UB cargado. Agregalas en la pestaña Obras soc., indicando el valor UB, el % de débito, el plazo y la forma de pago, y volvé a tocar actualizar.');
     }
     final os = _os[_osIdx];
     final infl = _inflacionMensual();
@@ -860,7 +930,7 @@ class _TendenciasScreenState extends State<TendenciasScreen>
               ),
               const SizedBox(height: 8),
               Text(
-                'Valor UB ${_moneda.format(os.valorUb)}  ·  débito ${os.debitoPct.toStringAsFixed(1)} %  ·  plazo ${os.plazoDias} días  ·  inflación mensual usada ${infl.toStringAsFixed(1)} %',
+                'Valor UB ${_moneda.format(os.valorUb)}  ·  débito ${os.debitoPct.toStringAsFixed(1)} %  ·  plazo ${os.plazoDias} días${os.formaPago.isNotEmpty ? '  ·  ${os.formaPago}' : ''}  ·  inflación mensual usada ${infl.toStringAsFixed(1)} %',
                 style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade700),
               ),
               if (_osSinUb > 0)
@@ -874,6 +944,7 @@ class _TendenciasScreenState extends State<TendenciasScreen>
             ],
           ),
         ),
+        _tarjetaResumenOs(dets, os),
         _tarjeta(
           titulo: 'Margen por determinación con esta obra social',
           nota:
@@ -886,6 +957,7 @@ class _TendenciasScreenState extends State<TendenciasScreen>
           titulo: 'Margen real por obra social (todas)',
           child: _matriz(dets),
         ),
+        _tarjetaComparaOs(),
       ],
     );
   }
@@ -943,6 +1015,11 @@ class _TendenciasScreenState extends State<TendenciasScreen>
                 : 'Ingreso neto ${_moneda.format(ing)}  ·  costo real ${_moneda.format(costo)}',
             style: TextStyle(fontSize: 11, color: Colors.blueGrey.shade600),
           ),
+          if (_ubMinimo(d, os) != null)
+            Text(
+              'Valor UB mínimo para llegar al ${_meta.toStringAsFixed(0)} %: ${_moneda.format(_ubMinimo(d, os)!)} (hoy ${_moneda.format(os.valorUb)})',
+              style: TextStyle(fontSize: 11, color: Colors.blueGrey.shade700),
+            ),
           const SizedBox(height: 4),
           Row(
             children: [
@@ -973,6 +1050,575 @@ class _TendenciasScreenState extends State<TendenciasScreen>
           ),
         ],
       ),
+    );
+  }
+
+  // ------------------------- métricas adicionales --------------------------
+
+  double? _ubMinimo(Determinacion d, _OsPago os) {
+    final ub = _ubDe(d);
+    if (ub <= 0) return null;
+    final debito =
+        os.debitoPct < 0 ? 0.0 : (os.debitoPct > 100 ? 100.0 : os.debitoPct);
+    final neto = 1.0 - debito / 100.0;
+    final obj = 1.0 - _meta / 100.0;
+    if (neto <= 0 || obj <= 0) return null;
+    return d.costoTotalUnit(widget.config) / (ub * neto * obj);
+  }
+
+  double _vol(Determinacion d) =>
+      d.volumenMensualEstimado > 0 ? d.volumenMensualEstimado.toDouble() : 1.0;
+
+  Future<void> _guardarMeta() async {
+    await _escribirJson(_archivoCfg, {'meta': _meta});
+  }
+
+  Future<void> _registrarSnapshot() async {
+    final todas = widget.determinaciones;
+    _ultimoSnapshotN = todas.length;
+    final dets = todas.where((d) => d.arancelCobrado > 0).toList();
+    if (dets.isEmpty) return;
+    final cfg = widget.config;
+    final prom =
+        dets.map((d) => d.margenPct(cfg)).reduce((a, b) => a + b) / dets.length;
+    final costo = dets.map((d) => d.costoTotalUnit(cfg)).reduce((a, b) => a + b) /
+        dets.length;
+    final mes = DateFormat('yyyy-MM').format(DateTime.now());
+    _snapshots[mes] = {'margen': prom, 'costo': costo, 'n': dets.length};
+    await _escribirJson(_archivoSnap, _snapshots);
+    if (mounted) setState(() {});
+  }
+
+  Widget _filaDato(String etiqueta, String valor, {Color? color}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Expanded(
+            child: Text(etiqueta,
+                style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade700)),
+          ),
+          Text(valor,
+              style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.bold,
+                  color: color ?? SWTheme.primaryNavy)),
+        ],
+      ),
+    );
+  }
+
+  Widget _tarjetaMeta() {
+    return _tarjeta(
+      titulo: 'Margen objetivo',
+      nota:
+          'Se usa para colorear los márgenes y para calcular el valor de UB mínimo en la pestaña Obras sociales.',
+      child: SizedBox(
+        width: 180,
+        child: TextFormField(
+          key: ValueKey('meta-${_meta.toStringAsFixed(1)}'),
+          initialValue: _meta.toString(),
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: const InputDecoration(
+              labelText: 'Margen objetivo (%)', isDense: true),
+          onFieldSubmitted: (v) async {
+            final n = _num(v);
+            if (n > 0 && n < 100) {
+              setState(() => _meta = n);
+              await _guardarMeta();
+            }
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _tarjetaProyeccion(List<Determinacion> dets) {
+    final cfg = widget.config;
+    var vol = 0.0;
+    var fact = 0.0;
+    var variable = 0.0;
+    var costoTotal = 0.0;
+    for (final d in dets) {
+      final v = d.volumenMensualEstimado.toDouble();
+      vol += v;
+      fact += d.arancelCobrado * v;
+      variable += (d.costoReactivoUnit + d.costoConsumibles) * v;
+      costoTotal += d.costoTotalUnit(cfg) * v;
+    }
+    if (vol <= 0) {
+      return _tarjeta(
+        titulo: 'Proyección mensual',
+        child: Text(
+          'Cargá el volumen mensual estimado de cada determinación en el Catálogo para ver la facturación, el resultado y el punto de equilibrio del mes.',
+          style: TextStyle(color: Colors.blueGrey.shade600, fontSize: 13),
+        ),
+      );
+    }
+    final resultado = fact - costoTotal;
+    final margen = fact > 0 ? resultado / fact * 100.0 : 0.0;
+    final factor = 1.0 + cfg.pctContingencia / 100.0;
+    final fijos = (cfg.costosFijosMes + cfg.costoCceMes) * factor;
+    final contribucionPorDet = (fact - variable * factor) / vol;
+    final pe = contribucionPorDet > 0 ? fijos / contribucionPorDet : 0.0;
+    final colorRes = resultado >= 0 ? SWTheme.successGreen : SWTheme.dangerRed;
+
+    return _tarjeta(
+      titulo: 'Proyección mensual',
+      nota:
+          'Con el arancel, el costo real y el volumen estimado de cada determinación.',
+      child: Column(
+        children: [
+          _filaDato('Determinaciones por mes', vol.toStringAsFixed(0)),
+          _filaDato('Facturación estimada', _moneda.format(fact)),
+          _filaDato('Costo total estimado', _moneda.format(costoTotal)),
+          _filaDato('Resultado estimado',
+              '${_moneda.format(resultado)} (${margen.toStringAsFixed(1)} %)',
+              color: colorRes),
+          _filaDato(
+            'Punto de equilibrio global',
+            pe > 0 && pe.isFinite
+                ? '${pe.ceil()} det./mes · ${vol >= pe ? 'superado' : 'no alcanzado'}'
+                : 'sin datos suficientes',
+            color: pe > 0 && vol >= pe ? SWTheme.successGreen : SWTheme.alertOrange,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _tarjetaCompras(List<Determinacion> dets) {
+    final filas = <Map<String, dynamic>>[];
+    var total = 0.0;
+    for (final d in dets) {
+      final vol = d.volumenMensualEstimado.toDouble();
+      if (vol <= 0 || d.precioKit <= 0) continue;
+      final kits = vol * (1.0 + d.tasaRepeticionPct / 100.0) / d.detUtiles;
+      final costo = kits * d.precioKit;
+      total += costo;
+      filas.add({'n': d.nombre, 'k': kits, 'c': costo});
+    }
+    if (filas.isEmpty) {
+      return _tarjeta(
+        titulo: 'Compra mensual de reactivos',
+        child: Text(
+          'Cargá el volumen mensual y el precio del kit de cada determinación para estimar cuántos kits necesitás por mes.',
+          style: TextStyle(color: Colors.blueGrey.shade600, fontSize: 13),
+        ),
+      );
+    }
+    filas.sort((a, b) => (b['c'] as double).compareTo(a['c'] as double));
+    final mostradas = filas.take(12).toList();
+    return _tarjeta(
+      titulo: 'Compra mensual de reactivos',
+      nota:
+          'Kits por mes según volumen, repeticiones y determinaciones útiles por kit (después de calibración y controles). Redondeá hacia arriba al comprar.',
+      child: Column(
+        children: [
+          _filaDato('Inversión mensual estimada', _moneda.format(total)),
+          const Divider(height: 16),
+          for (final r in mostradas)
+            _filaDato(
+              '${r['n']}  ·  ${(r['k'] as double).toStringAsFixed(1)} kits',
+              _moneda.format(r['c'] as double),
+            ),
+          if (filas.length > mostradas.length)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                'y ${filas.length - mostradas.length} determinaciones más',
+                style: TextStyle(fontSize: 11, color: Colors.blueGrey.shade500),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _tarjetaSnapshots() {
+    final meses = _snapshots.keys.toList()..sort();
+    final valores = <double?>[];
+    for (final m in meses) {
+      final e = _snapshots[m];
+      valores.add(e is Map ? _num(e['margen']) : null);
+    }
+    final series = <_Serie>[
+      _Serie(nombre: 'Margen promedio (%)', color: _paleta[0], valores: valores),
+      _Serie(
+        nombre: 'Margen objetivo (%)',
+        color: _paleta[1],
+        valores: meses.map<double?>((_) => _meta).toList(),
+      ),
+    ];
+    return _tarjeta(
+      titulo: 'Tendencia del margen promedio',
+      nota:
+          'La app guarda sola el margen promedio de cada mes cuando la usás. Con 2 meses ya se dibuja.',
+      child: meses.length < 2
+          ? Text(
+              meses.isEmpty
+                  ? 'Todavía no hay meses registrados.'
+                  : 'Hay un solo mes registrado (${meses.first}). Volvé el mes que viene para ver la tendencia.',
+              style: TextStyle(color: Colors.blueGrey.shade600, fontSize: 13),
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _leyenda(series),
+                const SizedBox(height: 6),
+                SizedBox(
+                  height: 220,
+                  width: double.infinity,
+                  child: CustomPaint(
+                    painter: _LineChartPainter(etiquetas: meses, series: series),
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
+
+  Widget _tarjetaAumentos() {
+    final grupos = <String, Map<String, double>>{};
+    final nombres = <String, String>{};
+    for (final l in _listas) {
+      final prov = (l['nombreProveedor'] ?? 'Proveedor').toString();
+      final per = (l['periodoMes'] ?? '').toString();
+      final items = l['items'];
+      if (items is! List) continue;
+      for (final it in items) {
+        if (it is! Map) continue;
+        final desc = (it['descripcion'] ?? '').toString().trim();
+        final precio = _num(it['precio']);
+        if (desc.isEmpty || precio <= 0) continue;
+        final clave = '$prov|${_norm(desc)}';
+        nombres[clave] = '$prov · $desc';
+        grupos.putIfAbsent(clave, () => <String, double>{})[per] = precio;
+      }
+    }
+    final aumentos = <_Aumento>[];
+    grupos.forEach((clave, porPeriodo) {
+      if (porPeriodo.length < 2) return;
+      final periodos = porPeriodo.keys.toList()..sort();
+      final desde = periodos[periodos.length - 2];
+      final hasta = periodos[periodos.length - 1];
+      final p0 = porPeriodo[desde] ?? 0.0;
+      final p1 = porPeriodo[hasta] ?? 0.0;
+      if (p0 <= 0 || p1 <= 0) return;
+      aumentos.add(_Aumento(
+        nombre: nombres[clave] ?? clave,
+        pct: (p1 / p0 - 1.0) * 100.0,
+        desde: desde,
+        hasta: hasta,
+        precio0: p0,
+        precio1: p1,
+      ));
+    });
+    if (aumentos.isEmpty) {
+      return _tarjeta(
+        titulo: 'Aumentos de insumos',
+        child: Text(
+          'Cuando cargues la lista de un proveedor en dos períodos distintos, acá vas a ver qué reactivos subieron más.',
+          style: TextStyle(color: Colors.blueGrey.shade600, fontSize: 13),
+        ),
+      );
+    }
+    aumentos.sort((a, b) => b.pct.compareTo(a.pct));
+    final prom =
+        aumentos.map((a) => a.pct).reduce((a, b) => a + b) / aumentos.length;
+    return _tarjeta(
+      titulo: 'Aumentos de insumos',
+      nota:
+          'Variación entre las dos últimas listas cargadas de cada proveedor. Promedio: ${prom.toStringAsFixed(1)} % en ${aumentos.length} productos.',
+      child: Column(
+        children: [
+          for (final a in aumentos.take(10))
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(a.nombre,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontSize: 12, fontWeight: FontWeight.w600)),
+                        Text(
+                          '${a.desde} ${_moneda.format(a.precio0)}  →  ${a.hasta} ${_moneda.format(a.precio1)}',
+                          style: TextStyle(
+                              fontSize: 10, color: Colors.blueGrey.shade500),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Text(
+                    '${a.pct >= 0 ? '+' : ''}${a.pct.toStringAsFixed(1)} %',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold,
+                      color: a.pct > 0 ? SWTheme.dangerRed : SWTheme.successGreen,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _tarjetaResumenOs(List<Determinacion> dets, _OsPago os) {
+    var ingNom = 0.0;
+    var ingReal = 0.0;
+    var costo = 0.0;
+    var ubVol = 0.0;
+    var n = 0;
+    for (final d in dets) {
+      final ing = _ingresoNeto(d, os, real: false);
+      final ingR = _ingresoNeto(d, os, real: true);
+      if (ing == null || ingR == null) continue;
+      final v = _vol(d);
+      ingNom += ing * v;
+      ingReal += ingR * v;
+      costo += d.costoTotalUnit(widget.config) * v;
+      ubVol += _ubDe(d) * v;
+      n++;
+    }
+    if (n == 0) {
+      return _tarjeta(
+        titulo: 'Resumen con esta obra social',
+        child: Text(
+          'Ninguna determinación tiene UB asignadas todavía.',
+          style: TextStyle(color: Colors.blueGrey.shade600, fontSize: 13),
+        ),
+      );
+    }
+    final mNom = ingNom > 0 ? (ingNom - costo) / ingNom * 100.0 : 0.0;
+    final mReal = ingReal > 0 ? (ingReal - costo) / ingReal * 100.0 : 0.0;
+    final debito =
+        os.debitoPct < 0 ? 0.0 : (os.debitoPct > 100 ? 100.0 : os.debitoPct);
+    final neto = 1.0 - debito / 100.0;
+    final obj = 1.0 - _meta / 100.0;
+    final ubReq =
+        (neto > 0 && obj > 0 && ubVol > 0) ? costo / (neto * obj * ubVol) : null;
+    final dif = (ubReq != null && os.valorUb > 0)
+        ? (ubReq / os.valorUb - 1.0) * 100.0
+        : null;
+
+    return _tarjeta(
+      titulo: 'Resumen con ${os.nombre}',
+      nota: 'Promedio ponderado por el volumen mensual de $n determinaciones.',
+      child: Column(
+        children: [
+          _filaDato('Margen nominal', _pct(mNom), color: _colorMargen(mNom)),
+          _filaDato('Margen real (con inflación y plazo)', _pct(mReal),
+              color: _colorMargen(mReal)),
+          _filaDato('Valor del UB que paga', _moneda.format(os.valorUb)),
+          if (ubReq != null)
+            _filaDato(
+              'UB necesario para el ${_meta.toStringAsFixed(0)} %',
+              '${_moneda.format(ubReq)}${dif != null ? ' (${dif >= 0 ? '+' : ''}${dif.toStringAsFixed(1)} %)' : ''}',
+              color: (dif != null && dif > 0)
+                  ? SWTheme.alertOrange
+                  : SWTheme.successGreen,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _barraProporcional(double valor, double maximo, Color color) {
+    final f = maximo > 0 ? math.min(1.0, math.max(0.0, valor / maximo)) : 0.0;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(3),
+      child: Stack(
+        children: [
+          Container(height: 8, color: Colors.blueGrey.shade100),
+          FractionallySizedBox(
+            widthFactor: f,
+            child: Container(height: 8, color: color),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _tarjetaComparaOs() {
+    final infl = _inflacionMensual();
+    final netos = <double>[];
+    final reales = <double>[];
+    for (final o in _os) {
+      final debito =
+          o.debitoPct < 0 ? 0.0 : (o.debitoPct > 100 ? 100.0 : o.debitoPct);
+      final neto = o.valorUb * (1.0 - debito / 100.0);
+      final factor = math.pow(1.0 + infl / 100.0, o.plazoDias / 30.0);
+      netos.add(neto);
+      reales.add(factor > 0 ? neto / factor : neto);
+    }
+    final maximo = netos.isEmpty ? 0.0 : netos.reduce(math.max);
+    return _tarjeta(
+      titulo: 'Qué paga cada obra social por UB',
+      nota:
+          'Barra azul: valor neto después del débito. Barra naranja: valor real, descontando la inflación durante el plazo de cobro.',
+      child: Column(
+        children: [
+          for (var i = 0; i < _os.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    '${_os[i].nombre}  ·  ${_os[i].plazoDias} días${_os[i].formaPago.isNotEmpty ? '  ·  ${_os[i].formaPago}' : ''}',
+                    style: const TextStyle(
+                        fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 3),
+                  _barraProporcional(netos[i], maximo, _paleta[0]),
+                  const SizedBox(height: 3),
+                  _barraProporcional(reales[i], maximo, _paleta[1]),
+                  const SizedBox(height: 2),
+                  Text(
+                    'neto ${_moneda.format(netos[i])}  ·  real ${_moneda.format(reales[i])}',
+                    style: TextStyle(fontSize: 10, color: Colors.blueGrey.shade600),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  // ----------------------------- pestaña Simulador -------------------------
+
+  double _costoSimulado(Determinacion d, double rx) {
+    final cfg = widget.config;
+    final subtotal = d.costoReactivoUnit * (1.0 + rx / 100.0) +
+        d.costoConsumibles +
+        d.costoCalidadUnit(cfg) +
+        d.costoFijoUnit(cfg);
+    return subtotal * (1.0 + cfg.pctContingencia / 100.0);
+  }
+
+  double _margenSimulado(Determinacion d, double rx, double ubPct) {
+    final ar = d.arancelCobrado * (1.0 + ubPct / 100.0);
+    if (ar <= 0) return 0.0;
+    return (ar - _costoSimulado(d, rx)) / ar * 100.0;
+  }
+
+  Widget _tabSimulador() {
+    final dets = widget.determinaciones.where((d) => d.arancelCobrado > 0).toList();
+    if (dets.isEmpty) {
+      return _vacio(
+          'Cargá determinaciones con arancel en el Catálogo para simular qué pasa si suben los reactivos o el valor del UB.');
+    }
+    double promedio(double rx, double ubPct) =>
+        dets.map((d) => _margenSimulado(d, rx, ubPct)).reduce((a, b) => a + b) /
+        dets.length;
+
+    final base = promedio(0.0, 0.0);
+    final sim = promedio(_simReactivos, _simUb);
+    final bajoBase = dets.where((d) => _margenSimulado(d, 0.0, 0.0) < _meta).length;
+    final bajoSim =
+        dets.where((d) => _margenSimulado(d, _simReactivos, _simUb) < _meta).length;
+
+    var lo = -50.0;
+    var hi = 300.0;
+    for (var i = 0; i < 40; i++) {
+      final mid = (lo + hi) / 2.0;
+      if (promedio(_simReactivos, mid) < base) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    final necesario = (lo + hi) / 2.0;
+
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
+        _tarjeta(
+          titulo: 'Simulador',
+          nota:
+              'Probá qué pasa con el margen si suben los reactivos (por ejemplo por el dólar) o si cambia el valor del UB.',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Reactivos: ${_simReactivos >= 0 ? '+' : ''}${_simReactivos.toStringAsFixed(0)} %',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+              Slider(
+                value: _simReactivos,
+                min: -20,
+                max: 100,
+                divisions: 120,
+                label: '${_simReactivos.toStringAsFixed(0)} %',
+                onChanged: (v) => setState(() => _simReactivos = v),
+              ),
+              Text('Valor del UB / aranceles: ${_simUb >= 0 ? '+' : ''}${_simUb.toStringAsFixed(0)} %',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+              Slider(
+                value: _simUb,
+                min: -20,
+                max: 100,
+                divisions: 120,
+                label: '${_simUb.toStringAsFixed(0)} %',
+                onChanged: (v) => setState(() => _simUb = v),
+              ),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: () => setState(() {
+                    _simReactivos = 0.0;
+                    _simUb = 0.0;
+                  }),
+                  child: const Text('Restablecer'),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          children: [
+            _kpi('Margen promedio actual', _pct(base), color: _colorMargen(base)),
+            _kpi('Margen promedio simulado', _pct(sim), color: _colorMargen(sim)),
+            _kpi('Bajo el objetivo (actual)', '$bajoBase de ${dets.length}'),
+            _kpi('Bajo el objetivo (simulado)', '$bajoSim de ${dets.length}',
+                color: bajoSim > bajoBase ? SWTheme.dangerRed : SWTheme.successGreen),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _tarjeta(
+          titulo: 'Para mantener el margen',
+          child: Text(
+            'Con reactivos ${_simReactivos >= 0 ? '+' : ''}${_simReactivos.toStringAsFixed(0)} %, el valor del UB (y los aranceles) tendría que cambiar ${necesario >= 0 ? '+' : ''}${necesario.toStringAsFixed(1)} % para conservar el margen promedio actual de ${_pct(base)}.',
+            style: const TextStyle(fontSize: 13),
+          ),
+        ),
+        _tarjeta(
+          titulo: 'Margen por determinación',
+          child: Column(
+            children: [
+              for (final d in dets)
+                Builder(builder: (context) {
+                  final m0 = _margenSimulado(d, 0.0, 0.0);
+                  final m1 = _margenSimulado(d, _simReactivos, _simUb);
+                  return _filaDato(
+                    d.nombre,
+                    '${_pct(m0)} → ${_pct(m1)}',
+                    color: _colorMargen(m1),
+                  );
+                }),
+            ],
+          ),
+        ),
+      ],
     );
   }
 

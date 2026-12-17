@@ -5,7 +5,6 @@ import 'package:intl/intl.dart';
 import '../models/models.dart';
 import '../theme/app_theme.dart';
 import '../services/excel_export_service.dart';
-import '../services/envio_automatico_sheets_service.dart';
 import 'login_screen.dart';
 import 'manual_screen.dart';
 import 'tablero_kpi_nbu_screen.dart';
@@ -86,30 +85,12 @@ class _HomeScreenState extends State<HomeScreen> {
         incidentes: widget.incidentes,
       );
 
-      final margenCalculado = facturacion > 0
-          ? ((facturacion - costoTotal) / facturacion) * 100
-          : 0.0;
-
-      final enviado = await EnvioAutomaticoSheetsService.enviarRegistro(
-        correoUsuario: widget.usuarioSesion.etiquetaParaSheets,
-        nombrePractica:
-            'Resumen General (${widget.determinaciones.length} determinaciones)',
-        arancelCobrado: facturacion,
-        costoTotal: costoTotal,
-        margenPorcentual: margenCalculado,
-      );
-
       if (!context.mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            enviado
-                ? 'Planilla Excel generada y datos sincronizados con Google Sheets.'
-                : 'Planilla Excel generada. Error al conectar con Google Sheets.',
-          ),
-          backgroundColor:
-              enviado ? Colors.green.shade700 : Colors.orange.shade800,
+          content: const Text('Planilla Excel generada.'),
+          backgroundColor: Colors.green.shade700,
         ),
       );
     } catch (e) {

@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../models/models.dart';
@@ -97,7 +98,7 @@ class _PrevisionesScreenState extends State<PrevisionesScreen> {
     double saldoAcumulado = 0;
 
     for (int m = 1; m <= _mesesProyeccion; m++) {
-      final factorInflacion = 1 + ((m - 1) * (_inflacionInsumos / 100.0));
+      final factorInflacion = math.pow(1 + (_inflacionInsumos / 100.0), m - 1).toDouble();
       final egresoInsumosMes = egresoInsumosBaseMes * factorInflacion;
       final egresoTotalMes = egresoInsumosMes + egresoEstructuraBaseMes;
 

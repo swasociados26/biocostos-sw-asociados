@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
@@ -8,6 +9,8 @@ import 'package:syncfusion_flutter_pdf/pdf.dart' as sf_pdf;
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import '../models/models.dart';
+import '../models/nomenclador_bioquimico.dart';
+import 'obras_sociales_screen.dart';
 import '../theme/app_theme.dart';
 import '../services/excel_export_service.dart';
 
@@ -80,6 +83,21 @@ class _ListaHistorica {
       );
 }
 
+/// Guarda las UB de una determinación para que la pestaña Tendencias las use.
+Future<void> _guardarUbDeterminacion(String id, double ub) async {
+  try {
+    final dir = await getApplicationDocumentsDirectory();
+    final f = File('${dir.path}/biocostos_ub_determinaciones.json');
+    Map<String, dynamic> m = {};
+    if (await f.exists()) {
+      final d = jsonDecode(await f.readAsString());
+      if (d is Map) m = Map<String, dynamic>.from(d);
+    }
+    m[id] = ub;
+    await f.writeAsString(jsonEncode(m), flush: true);
+  } catch (_) {}
+}
+
 class _ReactivoItemForm {
   final TextEditingController nombre;
   final TextEditingController precioEnvase;
@@ -147,9 +165,9 @@ class _PracticasScreenState extends State<PracticasScreen> {
   @override
   void didUpdateWidget(covariant PracticasScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.determinaciones != oldWidget.determinaciones) {
-      _items = List<Determinacion>.from(widget.determinaciones);
-    }
+    // Se resincroniza siempre: la lista del padre es la misma instancia y también
+    // se modifica desde otras pantallas (tablero NBU) o al cargar datos guardados.
+    _items = List<Determinacion>.from(widget.determinaciones);
   }
 
   Future<File> _getHistorialFile() async {
@@ -438,14 +456,13 @@ class _PracticasScreenState extends State<PracticasScreen> {
 
       if (ext == 'xlsx' || ext == 'xls') {
         final excel = xl.Excel.decodeBytes(bytes);
+        final vistos = <String>{};
         for (final k in excel.tables.keys) {
           final sheet = excel.tables[k];
           if (sheet == null) continue;
-          final extraidos = _extraerDeHoja(sheet);
-          if (extraidos.length > nuevosItems.length) {
-            nuevosItems
-              ..clear()
-              ..addAll(extraidos);
+          for (final it in _extraerDeHoja(sheet)) {
+            final clave = '${it.codigo}|${it.descripcion}|${it.precio}';
+            if (vistos.add(clave)) nuevosItems.add(it);
           }
         }
       } else if (ext == 'csv') {
@@ -1123,12 +1140,16 @@ class _PracticasScreenState extends State<PracticasScreen> {
     );
   }
 
-  void _abrirFormulario(
+  Future<void> _abrirFormulario(
     BuildContext context,
     Determinacion? editando, {
     String? areaPredefinida,
     _ItemPrecioImportado? itemLista,
-  }) {
+  }) async {
+    final obrasSociales = (await ObraSocialPago.cargarTodas())
+        .where((o) => o.valorUb > 0)
+        .toList();
+    if (!mounted) return;
     showDialog(
       context: context,
       builder: (ctx) => Dialog(
@@ -1142,6 +1163,8 @@ class _PracticasScreenState extends State<PracticasScreen> {
           nombreListaActiva: _listaActiva != null
               ? '${_listaActiva!.nombreProveedor} (${_listaActiva!.periodoMes})'
               : 'Sin lista activa',
+          obrasSociales: obrasSociales,
+          config: widget.config,
           onGuardar: (det) {
             setState(() {
               final idx = _items.indexWhere((d) => d.id == det.id);
@@ -1534,16 +1557,11 @@ class _ModalHistorialYComparadorState extends State<_ModalHistorialYComparador>
       orElse: () => widget.listas[1],
     );
 
-    final Map<String, _ItemPrecioImportado> mapaB = {};
-    for (final b in listaB.items) {
-      final clave =
-          b.codigo.isNotEmpty ? b.codigo : b.descripcion.toLowerCase().trim();
-      mapaB[clave] = b;
-    }
-
-    final filtrados = listaA.items.where((it) {
+    final filas = _construirFilasComparacion(listaA, listaB).where((f) {
       if (_busqueda.isEmpty) return true;
       final q = _busqueda.toLowerCase();
+      final it = f.a ?? f.b;
+      if (it == null) return false;
       return it.descripcion.toLowerCase().contains(q) ||
           it.codigo.toLowerCase().contains(q);
     }).toList();
@@ -1631,18 +1649,18 @@ class _ModalHistorialYComparadorState extends State<_ModalHistorialYComparador>
         const SizedBox(height: 6),
         Expanded(
           child: ListView.separated(
-            itemCount: filtrados.length,
+            itemCount: filas.length,
             separatorBuilder: (_, __) => const Divider(height: 1),
             itemBuilder: (ctx, idx) {
-              final itA = filtrados[idx];
-              final clave = itA.codigo.isNotEmpty
-                  ? itA.codigo
-                  : itA.descripcion.toLowerCase().trim();
-              final itB = mapaB[clave];
+              final f = filas[idx];
+              final itA = f.a;
+              final itB = f.b;
+              final base = itA ?? itB!;
 
               double diffPct = 0.0;
               double diffNominal = 0.0;
-              if (itB != null && itA.precio > 0) {
+              final ambos = itA != null && itB != null;
+              if (itA != null && itB != null && itA.precio > 0) {
                 diffNominal = itB.precio - itA.precio;
                 diffPct = (diffNominal / itA.precio) * 100.0;
               }
@@ -1662,11 +1680,11 @@ class _ModalHistorialYComparadorState extends State<_ModalHistorialYComparador>
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(itA.descripcion,
+                          Text(base.descripcion,
                               style: const TextStyle(
                                   fontSize: 12, fontWeight: FontWeight.bold)),
                           Text(
-                            '${itA.codigo.isNotEmpty ? 'Cód: ${itA.codigo} • ' : ''}${itA.presentacion}',
+                            '${base.codigo.isNotEmpty ? 'Cód: ${base.codigo} • ' : ''}${base.presentacion}',
                             style: TextStyle(
                                 fontSize: 10, color: Colors.blueGrey.shade600),
                           ),
@@ -1676,10 +1694,13 @@ class _ModalHistorialYComparadorState extends State<_ModalHistorialYComparador>
                     Expanded(
                       flex: 2,
                       child: Text(
-                        currency.format(itA.precio),
+                        itA != null ? currency.format(itA.precio) : 'No figura',
                         textAlign: TextAlign.right,
-                        style: const TextStyle(
-                            fontSize: 12, fontWeight: FontWeight.w600),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: itA != null ? null : Colors.grey,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -1699,7 +1720,7 @@ class _ModalHistorialYComparadorState extends State<_ModalHistorialYComparador>
                     SizedBox(
                       width: 65,
                       child: Text(
-                        itB != null
+                        ambos
                             ? '${diffPct >= 0 ? '+' : ''}${diffPct.toStringAsFixed(1)}%'
                             : '-',
                         textAlign: TextAlign.right,
@@ -1720,6 +1741,47 @@ class _ModalHistorialYComparadorState extends State<_ModalHistorialYComparador>
   }
 }
 
+class _FilaComparacion {
+  final _ItemPrecioImportado? a;
+  final _ItemPrecioImportado? b;
+  _FilaComparacion(this.a, this.b);
+}
+
+String _normalizarTexto(String s) {
+  var t = s.toLowerCase();
+  const conTilde = 'áàäâéèëêíìïîóòöôúùüûñ';
+  const sinTilde = 'aaaaeeeeiiiioooouuuun';
+  for (var i = 0; i < conTilde.length; i++) {
+    t = t.replaceAll(conTilde[i], sinTilde[i]);
+  }
+  return t.replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
+}
+
+/// Une las dos listas: cada producto de A con su par en B (por código o por nombre
+/// normalizado) y, además, los productos que figuran solo en B.
+List<_FilaComparacion> _construirFilasComparacion(
+    _ListaHistorica la, _ListaHistorica lb) {
+  final porCodigo = <String, _ItemPrecioImportado>{};
+  final porNombre = <String, _ItemPrecioImportado>{};
+  for (final b in lb.items) {
+    if (b.codigo.isNotEmpty) porCodigo[b.codigo.trim().toLowerCase()] = b;
+    porNombre[_normalizarTexto(b.descripcion)] = b;
+  }
+  final usados = <_ItemPrecioImportado>{};
+  final filas = <_FilaComparacion>[];
+  for (final a in la.items) {
+    _ItemPrecioImportado? b;
+    if (a.codigo.isNotEmpty) b = porCodigo[a.codigo.trim().toLowerCase()];
+    b ??= porNombre[_normalizarTexto(a.descripcion)];
+    if (b != null) usados.add(b);
+    filas.add(_FilaComparacion(a, b));
+  }
+  for (final b in lb.items) {
+    if (!usados.contains(b)) filas.add(_FilaComparacion(null, b));
+  }
+  return filas;
+}
+
 class _FormularioDeterminacion extends StatefulWidget {
   final Determinacion? itemInicial;
   final String? areaSugerida;
@@ -1727,6 +1789,8 @@ class _FormularioDeterminacion extends StatefulWidget {
   final List<_ItemPrecioImportado> listaPrecios;
   final String nombreListaActiva;
   final Function(Determinacion) onGuardar;
+  final List<ObraSocialPago> obrasSociales;
+  final LabConfig config;
 
   const _FormularioDeterminacion({
     this.itemInicial,
@@ -1735,6 +1799,8 @@ class _FormularioDeterminacion extends StatefulWidget {
     required this.listaPrecios,
     required this.nombreListaActiva,
     required this.onGuardar,
+    required this.obrasSociales,
+    required this.config,
   });
 
   @override
@@ -1758,6 +1824,7 @@ class _FormularioDeterminacionState extends State<_FormularioDeterminacion> {
   final List<_ReactivoItemForm> _reactivos = [];
 
   bool _modoNbu = false;
+  String? _osSelId;
   final _ubCtrl = TextEditingController(text: '5');
   final _valorUbCtrl = TextEditingController(text: '1500');
   final _debitoPctCtrl = TextEditingController(text: '3.0');
@@ -1841,6 +1908,163 @@ class _FormularioDeterminacionState extends State<_FormularioDeterminacion> {
       _precioKitCtrl.text = it.precio.toStringAsFixed(1);
       _area = it.areaSugerida;
     });
+  }
+
+  Future<_ItemPrecioImportado?> _elegirDeLista() {
+    return showDialog<_ItemPrecioImportado>(
+      context: context,
+      builder: (ctx) {
+        String q = '';
+        return StatefulBuilder(
+          builder: (ctx2, setDlg) {
+            final t = q.trim().toLowerCase();
+            final filtrados = widget.listaPrecios.where((it) {
+              if (t.isEmpty) return true;
+              return it.descripcion.toLowerCase().contains(t) ||
+                  it.codigo.toLowerCase().contains(t) ||
+                  it.presentacion.toLowerCase().contains(t);
+            }).toList();
+            return AlertDialog(
+              title: Text(
+                'Lista: ${widget.nombreListaActiva}',
+                style: const TextStyle(fontSize: 14),
+              ),
+              content: SizedBox(
+                width: double.maxFinite,
+                height: 420,
+                child: Column(
+                  children: [
+                    TextField(
+                      autofocus: true,
+                      decoration: const InputDecoration(
+                        hintText: 'Buscar reactivo o código...',
+                        prefixIcon: Icon(Icons.search, size: 18),
+                        isDense: true,
+                      ),
+                      onChanged: (v) => setDlg(() => q = v),
+                    ),
+                    const SizedBox(height: 8),
+                    Expanded(
+                      child: filtrados.isEmpty
+                          ? const Center(child: Text('Sin resultados'))
+                          : ListView.separated(
+                              itemCount: filtrados.length,
+                              separatorBuilder: (_, __) =>
+                                  const Divider(height: 1),
+                              itemBuilder: (c, i) {
+                                final it = filtrados[i];
+                                final detalle = [
+                                  if (it.codigo.isNotEmpty) 'Cód: ${it.codigo}',
+                                  if (it.presentacion.isNotEmpty)
+                                    it.presentacion,
+                                ].join(' · ');
+                                return ListTile(
+                                  dense: true,
+                                  title: Text(
+                                    it.descripcion,
+                                    style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.bold),
+                                  ),
+                                  subtitle: detalle.isEmpty
+                                      ? null
+                                      : Text(detalle,
+                                          style: const TextStyle(fontSize: 11)),
+                                  trailing: Text(
+                                    '\$${it.precio.toStringAsFixed(1)}',
+                                    style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.bold),
+                                  ),
+                                  onTap: () => Navigator.pop(ctx2, it),
+                                );
+                              },
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx2),
+                  child: const Text('Cancelar'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _vistaPreviaRentabilidad() {
+    final cfg = widget.config;
+    final detNom = _val(_detNominalesCtrl) > 0 ? _val(_detNominalesCtrl) : 100.0;
+    var kit = _val(_precioKitCtrl);
+    if (_modoMultirreactivo) kit = _costoMultirreactivoTotalPorTest * detNom;
+    final d = Determinacion(
+      id: 'vista-previa',
+      nombre: '',
+      area: '',
+      precioKit: kit,
+      detNominales: detNom,
+      consumoCalibracion: _val(_calibCtrl),
+      consumoCci: _val(_cciCtrl),
+      costoConsumibles: _val(_consumiblesCtrl),
+      tasaRepeticionPct: _val(_repeticionCtrl),
+      arancelCobrado: _val(_arancelCtrl),
+      volumenMensualEstimado: _val(_volumenCtrl).toInt(),
+    );
+    final costo = d.costoTotalUnit(cfg);
+    final margen = d.margenUnit(cfg);
+    final pct = d.margenPct(cfg);
+    final color = pct >= 25
+        ? SWTheme.successGreen
+        : (pct >= 5 ? SWTheme.alertOrange : SWTheme.dangerRed);
+
+    ObraSocialPago? osSel;
+    for (final o in widget.obrasSociales) {
+      if (o.id == _osSelId) osSel = o;
+    }
+    final os = osSel;
+    String? lineaReal;
+    if (os != null && d.arancelCobrado > 0) {
+      final infl = cfg.inflacionInsumosMensual;
+      final factor = math.pow(1.0 + (infl.isFinite ? infl : 0.0) / 100.0, os.plazoDias / 30.0);
+      final ingresoReal = factor > 0 ? d.arancelCobrado / factor : d.arancelCobrado;
+      final margenReal = ingresoReal > 0 ? (ingresoReal - costo) / ingresoReal * 100.0 : 0.0;
+      lineaReal =
+          'Margen real a ${os.plazoDias} días de cobro (inflación ${infl.toStringAsFixed(1)} % mensual): ${margenReal.toStringAsFixed(1)} %';
+    }
+
+    String m(double v) => '\$${v.toStringAsFixed(0)}';
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.08),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color.withOpacity(0.5)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            os != null ? 'Rentabilidad con ${os.obraSocial}' : 'Rentabilidad estimada',
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Arancel ${m(d.arancelCobrado)}  ·  costo real ${m(costo)}  ·  margen ${m(margen)} (${pct.toStringAsFixed(1)} %)',
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: color),
+          ),
+          if (lineaReal != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(lineaReal, style: const TextStyle(fontSize: 11)),
+            ),
+        ],
+      ),
+    );
   }
 
   double _val(TextEditingController c) =>
@@ -2045,6 +2269,30 @@ class _FormularioDeterminacionState extends State<_FormularioDeterminacion> {
                   ),
                   const SizedBox(height: 10),
                   if (!_modoMultirreactivo) ...[
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: OutlinedButton.icon(
+                        icon: const Icon(Icons.list_alt, size: 18),
+                        label: Text(
+                          widget.listaPrecios.isEmpty
+                              ? 'Sin lista de precios activa'
+                              : 'Elegir de la lista de precios (${widget.listaPrecios.length})',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        onPressed: widget.listaPrecios.isEmpty
+                            ? null
+                            : () async {
+                                final it = await _elegirDeLista();
+                                if (it != null && mounted) {
+                                  setState(() {
+                                    _precioKitCtrl.text =
+                                        it.precio.toStringAsFixed(1);
+                                  });
+                                }
+                              },
+                      ),
+                    ),
+                    const SizedBox(height: 8),
                     Row(
                       children: [
                         Expanded(
@@ -2116,6 +2364,23 @@ class _FormularioDeterminacionState extends State<_FormularioDeterminacion> {
                                 decoration: InputDecoration(
                                   labelText: 'Reactivo ${idx + 1}',
                                   isDense: true,
+                                  suffixIcon: widget.listaPrecios.isEmpty
+                                      ? null
+                                      : IconButton(
+                                          tooltip: 'Elegir de la lista de precios',
+                                          visualDensity: VisualDensity.compact,
+                                          icon: const Icon(Icons.list_alt, size: 18),
+                                          onPressed: () async {
+                                            final it = await _elegirDeLista();
+                                            if (it != null && mounted) {
+                                              setState(() {
+                                                item.nombre.text = it.descripcion;
+                                                item.precioEnvase.text =
+                                                    it.precio.toStringAsFixed(0);
+                                              });
+                                            }
+                                          },
+                                        ),
                                 ),
                                 onChanged: (_) => setState(() {}),
                               ),
@@ -2335,6 +2600,81 @@ class _FormularioDeterminacionState extends State<_FormularioDeterminacion> {
                         ),
                       ],
                     ),
+                    const SizedBox(height: 8),
+                    if (widget.obrasSociales.isEmpty)
+                      Text(
+                        'No hay obras sociales con valor UB cargado. Agregalas en la pestaña Obras Sociales para tomar su valor automáticamente.',
+                        style: TextStyle(
+                            fontSize: 11, color: Colors.blueGrey.shade600),
+                      )
+                    else
+                      DropdownButtonFormField<String>(
+                        value: _osSelId,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText:
+                              'Obra social (toma valor UB y % de débito)',
+                          isDense: true,
+                        ),
+                        items: widget.obrasSociales
+                            .map((o) => DropdownMenuItem<String>(
+                                  value: o.id,
+                                  child: Text(
+                                    '${o.obraSocial} · UB \$${o.valorUb.toStringAsFixed(0)} · déb. ${o.debitoPct.toStringAsFixed(1)} % · ${o.plazoDias} d',
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ))
+                            .toList(),
+                        onChanged: (v) {
+                          ObraSocialPago? hallada;
+                          for (final o in widget.obrasSociales) {
+                            if (o.id == v) hallada = o;
+                          }
+                          final os = hallada;
+                          if (os == null) return;
+                          setState(() {
+                            _osSelId = os.id;
+                            _valorUbCtrl.text = os.valorUb.toString();
+                            _debitoPctCtrl.text = os.debitoPct.toString();
+                            _recalcularArancelDesdeNbu();
+                          });
+                        },
+                      ),
+                    const SizedBox(height: 8),
+                    Autocomplete<EntradaNomencladorBioq>(
+                      displayStringForOption: (e) => '${e.codigo} · ${e.practica}',
+                      optionsBuilder: (TextEditingValue v) {
+                        final q = v.text.trim().toLowerCase();
+                        if (q.isEmpty) {
+                          return const Iterable<EntradaNomencladorBioq>.empty();
+                        }
+                        return NomencladorBioquimico.todas
+                            .where((e) =>
+                                e.codigo.startsWith(q) ||
+                                e.practica.toLowerCase().contains(q) ||
+                                e.alias.any((a) => a.toLowerCase().startsWith(q)))
+                            .take(8);
+                      },
+                      fieldViewBuilder: (ctx, ctrl, node, onSubmit) {
+                        return TextField(
+                          controller: ctrl,
+                          focusNode: node,
+                          decoration: const InputDecoration(
+                            labelText:
+                                'Buscar práctica en el nomenclador (código, nombre o sigla)',
+                            isDense: true,
+                            prefixIcon: Icon(Icons.search, size: 18),
+                          ),
+                        );
+                      },
+                      onSelected: (e) {
+                        setState(() {
+                          _ubCtrl.text = e.ub.toString();
+                          _nombreCtrl.text = '${e.codigo} · ${e.practica}';
+                          _recalcularArancelDesdeNbu();
+                        });
+                      },
+                    ),
                   ],
                 ],
               ),
@@ -2367,6 +2707,20 @@ class _FormularioDeterminacionState extends State<_FormularioDeterminacion> {
                   ),
                 ),
               ],
+            ),
+            const SizedBox(height: 12),
+            AnimatedBuilder(
+              animation: Listenable.merge([
+                _precioKitCtrl,
+                _detNominalesCtrl,
+                _calibCtrl,
+                _cciCtrl,
+                _consumiblesCtrl,
+                _repeticionCtrl,
+                _arancelCtrl,
+                ..._reactivos.expand((r) => [r.precioEnvase, r.rendimientoTests]),
+              ]),
+              builder: (context, _) => _vistaPreviaRentabilidad(),
             ),
             const SizedBox(height: 16),
             SizedBox(
@@ -2410,6 +2764,9 @@ class _FormularioDeterminacionState extends State<_FormularioDeterminacion> {
                     arancelCobrado: _val(_arancelCtrl),
                     volumenMensualEstimado: _val(_volumenCtrl).toInt(),
                   );
+                  if (_modoNbu && _val(_ubCtrl) > 0) {
+                    _guardarUbDeterminacion(nueva.id, _val(_ubCtrl));
+                  }
                   widget.onGuardar(nueva);
                 },
                 label: const Text('Guardar Determinación',
