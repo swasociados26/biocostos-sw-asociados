@@ -10,6 +10,7 @@
 1. Entrá con swasociados26@gmail.com a Google Drive → Nuevo → Hojas de cálculo de Google. Nombre: "Registros BioCostos".
 2. En la fila 1 escribí estos títulos, uno por columna (A a G):
    fecha | nombre | email | telefono | consentimiento | version_aviso | version_app
+   Después creá una segunda hoja (pestaña abajo, signo +) llamada exactamente: Version. En la columna A escribí version, urlWindows, urlAndroid y notas (una por fila, filas 1 a 4). La columna B se completa cuando publiques una actualización (ver docs/ACTUALIZACIONES.md).
 3. Menú Extensiones → Apps Script. Borrá lo que haya y pegá este código:
 
 ```javascript
@@ -20,6 +21,12 @@ function limpiar(v) {
   return /^[=+\-@]/.test(v) ? "'" + v : v; // evita que la planilla interprete fórmulas
 }
 
+function json(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+// Recibe los registros (nombre, mail, teléfono) y los agrega a la primera hoja.
 function doPost(e) {
   try {
     const p = e.parameter;
@@ -39,6 +46,25 @@ function doPost(e) {
     return ContentService.createTextOutput('error');
   }
 }
+
+// Informa cuál es la última versión de la app (hoja "Version", valores en la columna B).
+function doGet(e) {
+  try {
+    const p = e.parameter;
+    if (p.clave !== CLAVE || p.accion !== 'version') return json({});
+    const hoja = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Version');
+    if (!hoja) return json({});
+    const v = hoja.getRange('B1:B4').getValues();
+    return json({
+      version: String(v[0][0]).trim(),
+      urlWindows: String(v[1][0]).trim(),
+      urlAndroid: String(v[2][0]).trim(),
+      notas: String(v[3][0]).trim(),
+    });
+  } catch (err) {
+    return json({});
+  }
+}
 ```
 
 4. Botón Implementar → Nueva implementación → ícono de engranaje → "Aplicación web".
@@ -55,7 +81,7 @@ Seguridad de la planilla: activá la verificación en dos pasos de la cuenta, no
 Si el repositorio es público mientras se compila, la URL y la clave quedan visibles: al terminar pasalo a privado y, si querés, cambiá la clave.
 
 ## Para revisar con tu abogado (no es asesoramiento legal)
-- Texto del aviso: lib/screens/aviso_privacidad.dart (versión 2026-12-v1). Si lo cambiás, cambiá también la versión en registro_service.dart.
+- Texto del aviso: lib/screens/aviso_privacidad.dart (versión 2026-12-v2). Si lo cambiás, cambiá también la versión en registro_service.dart.
 - Inscripción de la base de datos en el Registro Nacional de Bases de Datos Personales de la AAIP: confirmar si corresponde a esta base y cuándo.
 - Transferencia internacional: la planilla está en servidores de Google fuera de la Argentina; el aviso lo menciona. Confirmar si hace falta algo más.
 - Responder pedidos de acceso, rectificación o supresión (por mail) y borrar la fila correspondiente.

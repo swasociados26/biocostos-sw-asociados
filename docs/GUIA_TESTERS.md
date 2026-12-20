@@ -1,11 +1,11 @@
-# BioCostos (versión de prueba) – cómo instalarla
+# BioCostos – cómo instalarla
 
 Desarrollada por SW ASOCIADOS. Consultas: swasociados26@gmail.com
 
 ## En una PC con Windows
 1. Descargá `BioCostos-Windows.zip` y descomprimilo completo en una carpeta (clic derecho → Extraer todo). No abras el programa desde adentro del zip.
 2. Abrí `bio_costeo_sw.exe`.
-3. Si Windows muestra "Windows protegió su PC": tocá **Más información** y después **Ejecutar de todas formas**. Aparece porque la versión de prueba todavía no está firmada ni publicada en la Microsoft Store.
+3. Si Windows muestra "Windows protegió su PC": tocá **Más información** y después **Ejecutar de todas formas**. Aparece porque la aplicación todavía no está firmada ni publicada en la Microsoft Store.
 4. Si tu PC es de una empresa y bloquea el programa, pedile a quien administra el equipo que lo permita, o usá otra PC.
 
 ## En un celular Android

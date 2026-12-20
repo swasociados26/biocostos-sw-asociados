@@ -1,3 +1,4 @@
+import '../version.dart';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
@@ -28,7 +29,7 @@ class HomeScreen extends StatefulWidget {
     required this.onNuevaPractica,
     required this.onVerManual,
     required this.onCerrarSesion,
-    this.versionLabel = 'v1.0.0',
+    this.versionLabel = 'v$kVersionApp',
   });
 
   @override
@@ -79,17 +80,18 @@ class _HomeScreenState extends State<HomeScreen> {
     double costoTotal,
   ) async {
     try {
-      await ExcelExportService.exportarPlanillaCompleta(
+      final ruta = await ExcelExportService.exportarPlanillaCompleta(
         config: widget.config,
         determinaciones: widget.determinaciones,
         incidentes: widget.incidentes,
       );
 
       if (!context.mounted) return;
+      if (ruta == null) return; // canceló el guardado
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: const Text('Planilla Excel generada.'),
+          content: Text('Planilla guardada en: $ruta'),
           backgroundColor: Colors.green.shade700,
         ),
       );

@@ -1,9 +1,9 @@
 import 'dart:math' as math;
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:excel/excel.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:intl/intl.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
 import '../models/models.dart';
 
 class ExcelExportService {
@@ -148,26 +148,22 @@ class ExcelExportService {
     final bytes = excel.encode();
     if (bytes == null) return null;
 
-    String? rutaGuardada;
-    try {
-      final dirDescargas = Directory('/storage/emulated/0/Download');
-      if (await dirDescargas.exists()) {
-        final archivoDescargas = File('${dirDescargas.path}/Costeo_Bioquimico_SW.xlsx');
-        await archivoDescargas.writeAsBytes(bytes, flush: true);
-        rutaGuardada = archivoDescargas.path;
-      }
-    } catch (_) {}
-
-    final tempDir = await getTemporaryDirectory();
-    final archivoTemp = File('${tempDir.path}/Costeo_Bioquimico_SW.xlsx');
-    await archivoTemp.writeAsBytes(bytes, flush: true);
-
-    await Share.shareXFiles(
-      [XFile(archivoTemp.path)],
-      text: 'Planilla Excel de Costeo Bioquímico - S&W Asociados',
-      subject: 'Reporte Excel Costeo Bioquímico',
+    final datos = Uint8List.fromList(bytes);
+    final fecha = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    String? ruta = await FilePicker.platform.saveFile(
+      dialogTitle: 'Guardar planilla de BioCostos',
+      fileName: 'BioCostos_$fecha.xlsx',
+      type: FileType.custom,
+      allowedExtensions: ['xlsx'],
+      bytes: datos,
     );
+    if (ruta == null) return null; // la persona canceló
 
-    return rutaGuardada ?? archivoTemp.path;
+    // En Windows el diálogo solo devuelve la ruta elegida: el archivo se escribe acá.
+    if (!(Platform.isAndroid || Platform.isIOS)) {
+      if (!ruta.toLowerCase().endsWith('.xlsx')) ruta = '$ruta.xlsx';
+      await File(ruta).writeAsBytes(datos, flush: true);
+    }
+    return ruta;
   }
 }

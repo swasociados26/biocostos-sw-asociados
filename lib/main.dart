@@ -14,6 +14,7 @@ import 'screens/previsiones_screen.dart';
 import 'screens/manual_screen.dart';
 import 'screens/tablero_kpi_nbu_screen.dart';
 import 'screens/obras_sociales_screen.dart';
+import 'services/actualizacion_service.dart';
 import 'screens/tendencias_screen.dart';
 
 void main() {
@@ -192,6 +193,9 @@ class _MainLayoutState extends State<MainLayout> {
           setState(() {
             _usuarioSesion = usuario;
             _indiceActual = 0;
+          });
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) ActualizacionService.verificarYAvisar(context);
           });
         },
       );

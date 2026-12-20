@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../services/clave_local.dart';
+import '../version.dart';
 import '../services/registro_service.dart';
 import '../theme/app_theme.dart';
 import 'aviso_privacidad.dart';
@@ -29,7 +30,7 @@ class LoginScreen extends StatefulWidget {
   const LoginScreen({
     super.key,
     required this.onLoginSuccess,
-    this.versionLabel = 'v1.0.0 (versión de prueba)',
+    this.versionLabel = 'v$kVersionApp',
   });
 
   @override
@@ -210,10 +211,14 @@ class _LoginScreenState extends State<LoginScreen> {
   Future<void> _crearClaveParaRegistroExistente() async {
     final r = _registro;
     if (r == null) return;
-    if (_valClave(_claveCtrl.text) != null ||
-        _valClave2(_clave2Ctrl.text) != null) {
+    if (_valClave(_claveCtrl.text) != null) {
+      setState(() =>
+          _mensaje = 'La contraseña debe tener al menos 6 caracteres.');
+      return;
+    }
+    if (_clave2Ctrl.text != _claveCtrl.text) {
       setState(() => _mensaje =
-          'La contraseña debe tener al menos 6 caracteres y coincidir en los dos campos.');
+          'Las dos contraseñas no son iguales. Revisalas tocando el ojito para verlas.');
       return;
     }
     setState(() {
@@ -436,18 +441,6 @@ class _LoginScreenState extends State<LoginScreen> {
             color: SWTheme.primaryBlue,
           ),
         ),
-        const SizedBox(height: 6),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-          decoration: BoxDecoration(
-            color: SWTheme.alertOrange.withOpacity(0.15),
-            borderRadius: BorderRadius.circular(20),
-          ),
-          child: const Text(
-            'Versión de prueba',
-            style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
-          ),
-        ),
       ],
     );
   }
@@ -463,6 +456,9 @@ class _LoginScreenState extends State<LoginScreen> {
       obscureText: !_verClave,
       validator: validator,
       onFieldSubmitted: alEnviar,
+      onChanged: (_) {
+        if (_mensaje != null) setState(() => _mensaje = null);
+      },
       decoration: InputDecoration(
         labelText: etiqueta,
         prefixIcon: const Icon(Icons.lock_outline),

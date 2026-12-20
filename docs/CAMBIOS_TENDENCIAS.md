@@ -59,3 +59,9 @@ Valor del UB, % de débito, plazo y forma de pago, con importación CSV/XLSX/PDF
 - Alertas de analitos no rentables (además del semáforo): aviso en el Catálogo, marca en cada ficha y tarjeta de alertas en Tendencias > Resumen. Se evalúa el peor método de cobro de cada analito con margen real.
 - Tendencias: nueva pestaña "Proyección" (costos y márgenes mes a mes con los aumentos), "Diferencia por método de cobro" (barras por determinación) y columna "Contado" en la matriz.
 - Aviso de privacidad versión 2026-12-v3.
+
+## Versión 1.1.0
+- Se quitó la etiqueta "Versión de prueba" de la pantalla de ingreso; el pie muestra la versión instalada.
+- Exportar a Excel ahora abre el cuadro "Guardar como" para elegir carpeta y nombre (antes abría la ventana de compartir).
+- Aviso automático de versión nueva (necesita internet): ver docs/ACTUALIZACIONES.md.
+- Mensajes más claros al crear la contraseña.
