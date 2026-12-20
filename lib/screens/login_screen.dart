@@ -2,8 +2,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../services/clave_local.dart';
 import '../services/registro_service.dart';
 import '../theme/app_theme.dart';
 import 'aviso_privacidad.dart';
@@ -42,10 +44,14 @@ class _LoginScreenState extends State<LoginScreen> {
   final TextEditingController _nombreCtrl = TextEditingController();
   final TextEditingController _emailCtrl = TextEditingController();
   final TextEditingController _telefonoCtrl = TextEditingController();
+  final TextEditingController _claveCtrl = TextEditingController();
+  final TextEditingController _clave2Ctrl = TextEditingController();
+  final TextEditingController _ingresoCtrl = TextEditingController();
 
   bool _cargando = true;
-  bool _enviando = false;
+  bool _trabajando = false;
   bool _acepta = false;
+  bool _verClave = false;
   Map<String, dynamic>? _registro;
   String? _mensaje;
 
@@ -60,6 +66,9 @@ class _LoginScreenState extends State<LoginScreen> {
     _nombreCtrl.dispose();
     _emailCtrl.dispose();
     _telefonoCtrl.dispose();
+    _claveCtrl.dispose();
+    _clave2Ctrl.dispose();
+    _ingresoCtrl.dispose();
     super.dispose();
   }
 
@@ -108,6 +117,8 @@ class _LoginScreenState extends State<LoginScreen> {
     } catch (_) {}
   }
 
+  // ------------------------------ validaciones -----------------------------
+
   String? _valNombre(String? v) {
     final s = (v ?? '').trim();
     if (s.length < 3) return 'Ingresá tu nombre y apellido.';
@@ -134,6 +145,18 @@ class _LoginScreenState extends State<LoginScreen> {
     return null;
   }
 
+  String? _valClave(String? v) {
+    if ((v ?? '').length < 6) return 'Usá al menos 6 caracteres.';
+    return null;
+  }
+
+  String? _valClave2(String? v) {
+    if ((v ?? '') != _claveCtrl.text) return 'Las contraseñas no coinciden.';
+    return null;
+  }
+
+  // -------------------------------- acciones -------------------------------
+
   Future<void> _registrar() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
     if (!_acepta) {
@@ -142,9 +165,10 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
     setState(() {
-      _enviando = true;
+      _trabajando = true;
       _mensaje = null;
     });
+    await Future<void>.delayed(const Duration(milliseconds: 50));
 
     final nombre = _nombreCtrl.text.trim();
     final email = _emailCtrl.text.trim();
@@ -158,6 +182,7 @@ class _LoginScreenState extends State<LoginScreen> {
       'fechaConsentimiento': DateTime.now().toIso8601String(),
       'versionAviso': RegistroService.versionAviso,
       'enviado': false,
+      ...ClaveLocal.crear(_claveCtrl.text),
     };
     await _guardarRegistro(registro);
 
@@ -174,10 +199,61 @@ class _LoginScreenState extends State<LoginScreen> {
 
     if (!mounted) return;
     setState(() {
-      _enviando = false;
+      _trabajando = false;
       _registro = registro;
+      _claveCtrl.clear();
+      _clave2Ctrl.clear();
     });
     _ingresar();
+  }
+
+  Future<void> _crearClaveParaRegistroExistente() async {
+    final r = _registro;
+    if (r == null) return;
+    if (_valClave(_claveCtrl.text) != null ||
+        _valClave2(_clave2Ctrl.text) != null) {
+      setState(() => _mensaje =
+          'La contraseña debe tener al menos 6 caracteres y coincidir en los dos campos.');
+      return;
+    }
+    setState(() {
+      _trabajando = true;
+      _mensaje = null;
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    r.addAll(ClaveLocal.crear(_claveCtrl.text));
+    await _guardarRegistro(r);
+    if (!mounted) return;
+    setState(() {
+      _trabajando = false;
+      _claveCtrl.clear();
+      _clave2Ctrl.clear();
+    });
+    _ingresar();
+  }
+
+  Future<void> _verificarIngreso() async {
+    final r = _registro;
+    if (r == null) return;
+    setState(() {
+      _trabajando = true;
+      _mensaje = null;
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    final ok = ClaveLocal.verificar(_ingresoCtrl.text, r);
+    if (!mounted) return;
+    if (ok) {
+      setState(() {
+        _trabajando = false;
+        _ingresoCtrl.clear();
+      });
+      _ingresar();
+    } else {
+      setState(() {
+        _trabajando = false;
+        _mensaje = 'Contraseña incorrecta.';
+      });
+    }
   }
 
   Future<void> _reintentarEnvio(Map<String, dynamic> r) async {
@@ -206,27 +282,27 @@ class _LoginScreenState extends State<LoginScreen> {
     ));
   }
 
-  void _usarOtrosDatos() {
-    final r = _registro;
-    setState(() {
-      if (r != null) {
-        _nombreCtrl.text = (r['nombre'] ?? '').toString();
-        _emailCtrl.text = (r['email'] ?? '').toString();
-        _telefonoCtrl.text = (r['telefono'] ?? '').toString();
-      }
-      _registro = null;
-      _acepta = false;
-      _mensaje = null;
-    });
-  }
-
-  Future<void> _borrarDatos() async {
+  /// Olvidó la contraseña: la única salida segura sin servidor es borrar los
+  /// datos guardados en este equipo y registrarse de nuevo.
+  Future<void> _restablecer() async {
+    final ctrl = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Borrar mis datos de este equipo'),
-        content: const Text(
-          'Se elimina el registro guardado en este equipo. Para que también se eliminen de la planilla de SW ASOCIADOS, escribí a swasociados26@gmail.com.',
+        title: const Text('Olvidé mi contraseña'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Como la contraseña se guarda solo en este equipo, no se puede recuperar. Para volver a entrar hay que borrar TODOS los datos guardados en este equipo (determinaciones, listas de precios, obras sociales y configuración) y registrarse de nuevo.',
+              style: TextStyle(fontSize: 13),
+            ),
+            const SizedBox(height: 10),
+            const Text('Si querés continuar, escribí BORRAR:',
+                style: TextStyle(fontSize: 12)),
+            TextField(controller: ctrl),
+          ],
         ),
         actions: [
           TextButton(
@@ -234,33 +310,67 @@ class _LoginScreenState extends State<LoginScreen> {
             child: const Text('Cancelar'),
           ),
           TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Borrar',
+            onPressed: () =>
+                Navigator.pop(ctx, ctrl.text.trim().toUpperCase() == 'BORRAR'),
+            child: const Text('Borrar todo',
                 style: TextStyle(color: SWTheme.dangerRed)),
           ),
         ],
       ),
     );
     if (ok != true) return;
+
     try {
-      final f = await _archivo(_archivoRegistro);
-      if (await f.exists()) await f.delete();
+      final dir = await getApplicationDocumentsDirectory();
+      await for (final e in dir.list()) {
+        if (e is File) {
+          final nombre =
+              e.uri.pathSegments.isNotEmpty ? e.uri.pathSegments.last : '';
+          if (nombre.startsWith('biocostos_') && nombre.endsWith('.json')) {
+            try {
+              await e.delete();
+            } catch (_) {}
+          }
+        }
+      }
     } catch (_) {}
     if (!mounted) return;
-    setState(() {
-      _registro = null;
-      _acepta = false;
-      _nombreCtrl.clear();
-      _emailCtrl.clear();
-      _telefonoCtrl.clear();
-      _mensaje = 'Registro borrado de este equipo.';
-    });
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Datos borrados'),
+        content: const Text(
+            'La aplicación se va a cerrar. Volvé a abrirla para registrarte de nuevo.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Aceptar'),
+          ),
+        ],
+      ),
+    );
+    if (Platform.isAndroid) {
+      SystemNavigator.pop();
+    } else {
+      exit(0);
+    }
   }
 
   // --------------------------------- UI ------------------------------------
 
   @override
   Widget build(BuildContext context) {
+    final r = _registro;
+    Widget tarjeta;
+    if (r == null) {
+      tarjeta = _formularioRegistro();
+    } else if (!ClaveLocal.tieneClave(r)) {
+      tarjeta = _tarjetaCrearClave();
+    } else {
+      tarjeta = _tarjetaIngreso();
+    }
+
     return Scaffold(
       backgroundColor: const Color(0xFFF5F7FA),
       body: SafeArea(
@@ -282,9 +392,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         Card(
                           child: Padding(
                             padding: const EdgeInsets.all(18),
-                            child: _registro == null
-                                ? _formularioRegistro()
-                                : _tarjetaBienvenida(),
+                            child: tarjeta,
                           ),
                         ),
                         const SizedBox(height: 12),
@@ -344,6 +452,51 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
+  Widget _campoClave({
+    required TextEditingController ctrl,
+    required String etiqueta,
+    String? Function(String?)? validator,
+    void Function(String)? alEnviar,
+  }) {
+    return TextFormField(
+      controller: ctrl,
+      obscureText: !_verClave,
+      validator: validator,
+      onFieldSubmitted: alEnviar,
+      decoration: InputDecoration(
+        labelText: etiqueta,
+        prefixIcon: const Icon(Icons.lock_outline),
+        suffixIcon: IconButton(
+          tooltip: _verClave ? 'Ocultar' : 'Mostrar',
+          icon: Icon(_verClave ? Icons.visibility_off : Icons.visibility),
+          onPressed: () => setState(() => _verClave = !_verClave),
+        ),
+      ),
+    );
+  }
+
+  Widget _botonPrincipal(String texto, VoidCallback? onPressed) {
+    return ElevatedButton(
+      style: ElevatedButton.styleFrom(
+        backgroundColor: SWTheme.primaryBlue,
+        padding: const EdgeInsets.symmetric(vertical: 14),
+      ),
+      onPressed: _trabajando ? null : onPressed,
+      child: _trabajando
+          ? const SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(
+                  strokeWidth: 2, color: Colors.white),
+            )
+          : Text(
+              texto,
+              style: const TextStyle(
+                  color: Colors.white, fontWeight: FontWeight.bold),
+            ),
+    );
+  }
+
   Widget _formularioRegistro() {
     return Form(
       key: _formKey,
@@ -360,7 +513,7 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
           const SizedBox(height: 4),
           Text(
-            'Los tres datos son obligatorios. Los usamos solo para contactarte por esta herramienta.',
+            'Todos los datos son obligatorios. Nombre, mail y teléfono los usamos solo para contactarte por esta herramienta. La contraseña queda solo en tu equipo.',
             style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600),
           ),
           const SizedBox(height: 14),
@@ -393,6 +546,16 @@ class _LoginScreenState extends State<LoginScreen> {
             ),
             validator: _valTelefono,
           ),
+          const SizedBox(height: 10),
+          _campoClave(
+              ctrl: _claveCtrl,
+              etiqueta: 'Contraseña (mínimo 6 caracteres) *',
+              validator: _valClave),
+          const SizedBox(height: 10),
+          _campoClave(
+              ctrl: _clave2Ctrl,
+              etiqueta: 'Repetir contraseña *',
+              validator: _valClave2),
           const SizedBox(height: 8),
           CheckboxListTile(
             value: _acepta,
@@ -419,34 +582,54 @@ class _LoginScreenState extends State<LoginScreen> {
                 style: const TextStyle(fontSize: 12, color: SWTheme.dangerRed),
               ),
             ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: SWTheme.primaryBlue,
-              padding: const EdgeInsets.symmetric(vertical: 14),
-            ),
-            onPressed: (_acepta && !_enviando) ? _registrar : null,
-            child: _enviando
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(
-                        strokeWidth: 2, color: Colors.white),
-                  )
-                : const Text(
-                    'Registrarme e ingresar',
-                    style: TextStyle(
-                        color: Colors.white, fontWeight: FontWeight.bold),
-                  ),
-          ),
+          _botonPrincipal(
+              'Registrarme e ingresar', _acepta ? _registrar : null),
         ],
       ),
     );
   }
 
-  Widget _tarjetaBienvenida() {
-    final r = _registro;
-    final nombre = r == null ? '' : (r['nombre'] ?? '').toString();
-    final email = r == null ? '' : (r['email'] ?? '').toString();
+  Widget _tarjetaCrearClave() {
+    final nombre = (_registro?['nombre'] ?? '').toString();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Hola, $nombre',
+          style: const TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.bold,
+            color: SWTheme.primaryNavy,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          'Creá una contraseña para proteger el acceso a la aplicación. Se guarda solo en este equipo.',
+          style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600),
+        ),
+        const SizedBox(height: 12),
+        _campoClave(
+            ctrl: _claveCtrl, etiqueta: 'Contraseña (mínimo 6 caracteres)'),
+        const SizedBox(height: 10),
+        _campoClave(ctrl: _clave2Ctrl, etiqueta: 'Repetir contraseña'),
+        if (_mensaje != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              _mensaje!,
+              style: const TextStyle(fontSize: 12, color: SWTheme.dangerRed),
+            ),
+          ),
+        const SizedBox(height: 14),
+        _botonPrincipal('Guardar contraseña e ingresar',
+            _crearClaveParaRegistroExistente),
+      ],
+    );
+  }
+
+  Widget _tarjetaIngreso() {
+    final nombre = (_registro?['nombre'] ?? '').toString();
+    final email = (_registro?['email'] ?? '').toString();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -461,30 +644,26 @@ class _LoginScreenState extends State<LoginScreen> {
         const SizedBox(height: 2),
         Text(email,
             style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600)),
-        if (_mensaje != null) ...[
-          const SizedBox(height: 8),
-          Text(_mensaje!, style: const TextStyle(fontSize: 12)),
-        ],
         const SizedBox(height: 14),
-        ElevatedButton(
-          style: ElevatedButton.styleFrom(
-            backgroundColor: SWTheme.primaryBlue,
-            padding: const EdgeInsets.symmetric(vertical: 14),
-          ),
-          onPressed: _ingresar,
-          child: const Text(
-            'Ingresar',
-            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-          ),
+        _campoClave(
+          ctrl: _ingresoCtrl,
+          etiqueta: 'Contraseña',
+          alEnviar: (_) => _verificarIngreso(),
         ),
+        if (_mensaje != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              _mensaje!,
+              style: const TextStyle(fontSize: 12, color: SWTheme.dangerRed),
+            ),
+          ),
+        const SizedBox(height: 14),
+        _botonPrincipal('Ingresar', _verificarIngreso),
         const SizedBox(height: 6),
         TextButton(
-          onPressed: _usarOtrosDatos,
-          child: const Text('No soy yo / usar otros datos'),
-        ),
-        TextButton(
-          onPressed: _borrarDatos,
-          child: const Text('Borrar mis datos de este equipo'),
+          onPressed: _restablecer,
+          child: const Text('Olvidé mi contraseña'),
         ),
       ],
     );

@@ -6,7 +6,7 @@ Responsable: SW ASOCIADOS.
 Contacto: swasociados26@gmail.com
 
 QUÉ DATOS PEDIMOS
-Nombre y apellido, correo electrónico y teléfono. Son obligatorios para registrarte y usar la aplicación. No pedimos ni guardamos datos de pacientes.
+Nombre y apellido, correo electrónico y teléfono. Son obligatorios para registrarte y usar la aplicación. No pedimos ni guardamos datos de pacientes. La contraseña de acceso a la aplicación se guarda solo en tu equipo, protegida, y no se envía.
 
 PARA QUÉ LOS USAMOS
 Únicamente para contactarte por BioCostos: coordinar el uso de la aplicación, recibir tus comentarios, avisarte de novedades y mejoras y brindarte soporte. No vendemos ni cedemos tus datos a terceros.

@@ -43,3 +43,19 @@ Valor del UB, % de débito, plazo y forma de pago, con importación CSV/XLSX/PDF
 - El registro se envía a una planilla de Google (ver docs/REGISTRO_Y_PRIVACIDAD.md). Ya no se envían costos, aranceles ni márgenes.
 - Autor "SW ASOCIADOS" en los datos del programa de Windows, en el nombre de la ventana, en la pantalla de ingreso y en la descripción del proyecto. Android se llama "BioCostos".
 - Guía de instalación para los testers: docs/GUIA_TESTERS.md
+
+## Catálogo: rentabilidad por obra social (v4)
+- Cada determinación del Catálogo muestra "Rentabilidad por obra social": con las UB de la práctica y el valor de UB, débito y plazo de cada obra social cargada, calcula cuánto cobra y el margen nominal y real.
+- Las UB salen del nomenclador (por el código al inicio del nombre) o se escriben en el casillero "UB" de la ficha.
+- En el formulario, modo NBU / Obra social, la vista previa muestra el margen con todas las obras sociales.
+- Aviso de privacidad versión 2026-12-v2.
+
+## Versión 5
+- Contraseña de ingreso (guardada solo en el equipo, protegida con PBKDF2-HMAC-SHA256 y sal; no se guarda en texto plano). Quien ya estaba registrado crea su contraseña al abrir. "Olvidé mi contraseña" borra todos los datos del equipo y pide registrarse de nuevo.
+- Catálogo: al escribir el nombre o código de una práctica, la app detecta la práctica en el nomenclador (UB) y busca en la lista de precios activa los reactivos que coinciden; si no hay precio cargado, completa el del mejor resultado (se puede cambiar). También lee las determinaciones por kit de la presentación cuando figuran.
+- Cada determinación guarda ahora: proveedor (lista de la que salió el reactivo), UB y precio contado. En su ficha se ve el comparativo "Contado vs. obras sociales" con margen nominal, margen real y diferencia en puntos contra el contado.
+- Botón "Aumentos %" (Catálogo): % mensual de cada lista de precios, del valor del UB (general y por obra social) y del precio contado. Se usan en Tendencias > Proyección.
+- Calculadora de precio (ícono de calculadora en el Catálogo): se escribe el código (por ejemplo 412); toma el reactivo de la lista de precios, calcula el costo real, el precio sugerido de cobro para un margen objetivo, la rentabilidad real con contado y con cada obra social, compara listas de distintos proveedores y puede guardar la práctica en el Catálogo.
+- Alertas de analitos no rentables (además del semáforo): aviso en el Catálogo, marca en cada ficha y tarjeta de alertas en Tendencias > Resumen. Se evalúa el peor método de cobro de cada analito con margen real.
+- Tendencias: nueva pestaña "Proyección" (costos y márgenes mes a mes con los aumentos), "Diferencia por método de cobro" (barras por determinación) y columna "Contado" en la matriz.
+- Aviso de privacidad versión 2026-12-v3.

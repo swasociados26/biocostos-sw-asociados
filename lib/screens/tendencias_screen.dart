@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart' show DateFormat, NumberFormat;
 import 'package:path_provider/path_provider.dart';
 
+import '../models/aumentos.dart';
 import '../models/models.dart';
 import '../models/nomenclador_bioquimico.dart';
 import '../theme/app_theme.dart';
@@ -147,6 +148,9 @@ class _TendenciasScreenState extends State<TendenciasScreen>
   double _simReactivos = 0.0;
   double _simUb = 0.0;
   Map<String, dynamic> _snapshots = {};
+  AumentosMensuales _aum = AumentosMensuales();
+  int _horizonte = 6;
+  int _detMetodoIdx = 0;
   int _ultimoSnapshotN = -1;
 
   final TextEditingController _mesCtrl = TextEditingController();
@@ -168,7 +172,7 @@ class _TendenciasScreenState extends State<TendenciasScreen>
   @override
   void initState() {
     super.initState();
-    _tab = TabController(length: 4, vsync: this);
+    _tab = TabController(length: 5, vsync: this);
     _mesCtrl.text = DateFormat('yyyy-MM').format(DateTime.now());
     _cargar();
   }
@@ -210,6 +214,7 @@ class _TendenciasScreenState extends State<TendenciasScreen>
     final u = await _leerJson(_archivoUb);
     final cfgJson = await _leerJson(_archivoCfg);
     final snapJson = await _leerJson(_archivoSnap);
+    final aumentos = await AumentosMensuales.cargar();
 
     final mensual = <_RegistroMensual>[];
     if (m is List) {
@@ -273,6 +278,7 @@ class _TendenciasScreenState extends State<TendenciasScreen>
     setState(() {
       _meta = meta;
       _snapshots = snaps;
+      _aum = aumentos;
       _mensual = mensual;
       _listas = listas;
       _os = osList;
@@ -312,6 +318,7 @@ class _TendenciasScreenState extends State<TendenciasScreen>
   }
 
   double _ubDe(Determinacion d) {
+    if (d.ub > 0) return d.ub;
     final g = _ubPorDet[d.id];
     if (g != null && g > 0) return g;
     return _ubSugerido(d);
@@ -369,6 +376,7 @@ class _TendenciasScreenState extends State<TendenciasScreen>
         ],
         bottom: TabBar(
           controller: _tab,
+          isScrollable: true,
           labelColor: Colors.white,
           unselectedLabelColor: Colors.white70,
           indicatorColor: SWTheme.accentCyan,
@@ -377,6 +385,7 @@ class _TendenciasScreenState extends State<TendenciasScreen>
             Tab(text: 'Evolución'),
             Tab(text: 'Obras sociales'),
             Tab(text: 'Simulador'),
+            Tab(text: 'Proyección'),
           ],
         ),
       ),
@@ -389,6 +398,7 @@ class _TendenciasScreenState extends State<TendenciasScreen>
                 _tabEvolucion(),
                 _tabObrasSociales(),
                 _tabSimulador(),
+                _tabProyeccion(),
               ],
             ),
     );
@@ -501,6 +511,7 @@ class _TendenciasScreenState extends State<TendenciasScreen>
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
+        _tarjetaAlertas(dets),
         Wrap(
           spacing: 10,
           runSpacing: 10,
@@ -957,6 +968,7 @@ class _TendenciasScreenState extends State<TendenciasScreen>
           titulo: 'Margen real por obra social (todas)',
           child: _matriz(dets),
         ),
+        _tarjetaMetodosDeCobro(dets),
         _tarjetaComparaOs(),
       ],
     );
@@ -1622,6 +1634,353 @@ class _TendenciasScreenState extends State<TendenciasScreen>
     );
   }
 
+  // --------------------- contado, métodos de cobro y proyección ------------
+
+  Widget _tarjetaAlertas(List<Determinacion> dets) {
+    final perdidas = <String>[];
+    final bajas = <String>[];
+    for (final d in dets) {
+      final valores = <double>[];
+      final nombres = <String>[];
+      final mc = _margenContado(d);
+      if (mc != null) {
+        valores.add(mc);
+        nombres.add('contado');
+      }
+      for (final o in _os) {
+        final m = _margenOs(d, o, real: true);
+        if (m != null) {
+          valores.add(m);
+          nombres.add(o.nombre);
+        }
+      }
+      if (valores.isEmpty) continue;
+      var k = 0;
+      for (var i = 1; i < valores.length; i++) {
+        if (valores[i] < valores[k]) k = i;
+      }
+      final txt = '${d.nombre}: ${valores[k].toStringAsFixed(1)} % con ${nombres[k]}';
+      if (valores[k] < 0) {
+        perdidas.add(txt);
+      } else if (valores[k] < _meta) {
+        bajas.add(txt);
+      }
+    }
+    if (perdidas.isEmpty && bajas.isEmpty) {
+      return _tarjeta(
+        titulo: 'Alertas de rentabilidad',
+        child: Row(
+          children: [
+            const Icon(Icons.check_circle, color: SWTheme.successGreen, size: 20),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Ninguna determinación pierde dinero ni queda bajo el margen objetivo (${_meta.toStringAsFixed(0)} %).',
+                style: const TextStyle(fontSize: 12),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    final color = perdidas.isNotEmpty ? SWTheme.dangerRed : SWTheme.alertOrange;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: color),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.warning_amber_rounded, color: color),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  perdidas.isNotEmpty
+                      ? 'Alerta: ${perdidas.length} analito(s) NO RENTABLE(S)'
+                      : 'Atención: ${bajas.length} analito(s) con margen bajo',
+                  style: TextStyle(
+                      fontSize: 14, fontWeight: FontWeight.bold, color: color),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          for (final t in perdidas)
+            Text('⛔ $t',
+                style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: SWTheme.dangerRed)),
+          for (final t in bajas)
+            Text('⚠ $t (objetivo ${_meta.toStringAsFixed(0)} %)',
+                style: const TextStyle(fontSize: 12)),
+          const SizedBox(height: 4),
+          Text(
+            'Margen real: incluye inflación y plazo de cobro de cada obra social. Se toma el peor método de cobro de cada analito.',
+            style: TextStyle(fontSize: 10, color: Colors.blueGrey.shade600),
+          ),
+        ],
+      ),
+    );
+  }
+
+  double? _margenContado(Determinacion d) {
+    final c = d.precioContado;
+    if (c <= 0) return null;
+    return (c - d.costoTotalUnit(widget.config)) / c * 100.0;
+  }
+
+  Widget _tarjetaMetodosDeCobro(List<Determinacion> dets) {
+    if (dets.isEmpty) return const SizedBox.shrink();
+    final idx = _detMetodoIdx < dets.length ? _detMetodoIdx : 0;
+    final d = dets[idx];
+    final nombres = <String>[];
+    final valores = <double>[];
+    final detalles = <String>[];
+
+    final mc = _margenContado(d);
+    if (mc != null) {
+      nombres.add('Contado / particular');
+      valores.add(mc);
+      detalles.add('cobra ${_moneda.format(d.precioContado)} en el momento');
+    }
+    for (final o in _os) {
+      final mr = _margenOs(d, o, real: true);
+      final ing = _ingresoNeto(d, o, real: false);
+      if (mr == null || ing == null) continue;
+      nombres.add(o.nombre);
+      valores.add(mr);
+      detalles.add(
+          'cobra ${_moneda.format(ing)} a ${o.plazoDias} días${o.formaPago.isNotEmpty ? ' · ${o.formaPago}' : ''}');
+    }
+    var maximo = 1.0;
+    for (final v in valores) {
+      if (v.abs() > maximo) maximo = v.abs();
+    }
+
+    return _tarjeta(
+      titulo: 'Diferencia por método de cobro',
+      nota:
+          'Margen real de una determinación según cómo se cobra: contado u obra social (con inflación y plazo).',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          DropdownButtonFormField<int>(
+            value: idx,
+            isExpanded: true,
+            decoration:
+                const InputDecoration(labelText: 'Determinación', isDense: true),
+            items: [
+              for (var i = 0; i < dets.length; i++)
+                DropdownMenuItem<int>(
+                  value: i,
+                  child: Text(dets[i].nombre, overflow: TextOverflow.ellipsis),
+                ),
+            ],
+            onChanged: (v) {
+              if (v != null) setState(() => _detMetodoIdx = v);
+            },
+          ),
+          const SizedBox(height: 10),
+          if (nombres.isEmpty)
+            Text(
+              'Cargá el precio contado y las UB de esta determinación (en el Catálogo) para comparar los métodos de cobro.',
+              style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600),
+            ),
+          for (var i = 0; i < nombres.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Text(nombres[i],
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontSize: 12, fontWeight: FontWeight.w600)),
+                      ),
+                      Text(
+                        '${valores[i].toStringAsFixed(1)} %'
+                        '${(mc != null && i > 0) ? '  (${(valores[i] - mc) >= 0 ? '+' : ''}${(valores[i] - mc).toStringAsFixed(1)} pts vs contado)' : ''}',
+                        style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: _colorMargen(valores[i])),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  _barraProporcional(
+                      math.max(0.0, valores[i]), maximo, _colorMargen(valores[i])),
+                  const SizedBox(height: 2),
+                  Text(detalles[i],
+                      style: TextStyle(
+                          fontSize: 10, color: Colors.blueGrey.shade500)),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  double _costoProyectado(Determinacion d, int m) {
+    final cfg = widget.config;
+    final r = _aum.pctLista(d.proveedor) / 100.0;
+    final react = d.costoReactivoUnit * math.pow(1.0 + r, m);
+    final sub = react +
+        d.costoConsumibles +
+        d.costoCalidadUnit(cfg) +
+        d.costoFijoUnit(cfg);
+    return sub * (1.0 + cfg.pctContingencia / 100.0);
+  }
+
+  double? _margenProyContado(Determinacion d, int m) {
+    final c0 = d.precioContado;
+    if (c0 <= 0) return null;
+    final ing = c0 * math.pow(1.0 + _aum.contado / 100.0, m);
+    if (ing <= 0) return null;
+    return (ing - _costoProyectado(d, m)) / ing * 100.0;
+  }
+
+  double? _margenProyOs(Determinacion d, _OsPago os, int m) {
+    final ub = _ubDe(d);
+    if (ub <= 0) return null;
+    final deb =
+        os.debitoPct < 0 ? 0.0 : (os.debitoPct > 100 ? 100.0 : os.debitoPct);
+    final r = _aum.pctUb(os.nombre) / 100.0;
+    var ing = ub * os.valorUb * math.pow(1.0 + r, m) * (1.0 - deb / 100.0);
+    final factor =
+        math.pow(1.0 + _inflacionMensual() / 100.0, os.plazoDias / 30.0);
+    if (factor > 0) ing = ing / factor;
+    if (ing <= 0) return null;
+    return (ing - _costoProyectado(d, m)) / ing * 100.0;
+  }
+
+  double? _promedioNullable(Iterable<double?> xs) {
+    final v = xs.whereType<double>().toList();
+    if (v.isEmpty) return null;
+    return v.reduce((a, b) => a + b) / v.length;
+  }
+
+  Widget _tabProyeccion() {
+    final dets = widget.determinaciones;
+    if (dets.isEmpty) {
+      return _vacio(
+          'Cargá determinaciones en el Catálogo para proyectar costos y rentabilidad mes a mes.');
+    }
+    final h = _horizonte;
+    final etiquetas = <String>['Hoy', for (var m = 1; m <= h; m++) '+$m'];
+
+    final costos = <double>[];
+    final contado = <double?>[];
+    final osPromedio = <double?>[];
+    for (var m = 0; m <= h; m++) {
+      costos.add(dets.map((d) => _costoProyectado(d, m)).reduce((a, b) => a + b) /
+          dets.length);
+      contado.add(_promedioNullable(dets.map((d) => _margenProyContado(d, m))));
+      final porOs = <double?>[];
+      for (final os in _os) {
+        porOs.addAll(dets.map((d) => _margenProyOs(d, os, m)));
+      }
+      osPromedio.add(_promedioNullable(porOs));
+    }
+
+    const colores = [0, 1, 3, 4, 5];
+    final series = <_Serie>[];
+    if (contado.any((v) => v != null)) {
+      series.add(_Serie(nombre: 'Contado', color: _paleta[2], valores: contado));
+    }
+    var k = 0;
+    for (final os in _os.take(5)) {
+      final vals = <double?>[
+        for (var m = 0; m <= h; m++)
+          _promedioNullable(dets.map((d) => _margenProyOs(d, os, m))),
+      ];
+      if (vals.any((v) => v != null)) {
+        series.add(_Serie(
+          nombre: os.nombre,
+          color: _paleta[colores[k % colores.length]],
+          valores: vals,
+        ));
+      }
+      k++;
+    }
+
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
+        _tarjeta(
+          titulo: 'Proyección mensual',
+          nota: _aum.hayAumentos
+              ? 'Usa los aumentos que cargaste en Catálogo, Aumentos %: listas de precios, valor del UB y precio contado.'
+              : 'Todavía no cargaste aumentos. En Catálogo, botón Aumentos %, ponés el % mensual de cada lista de precios, del UB y del contado.',
+          child: Wrap(
+            spacing: 8,
+            children: [
+              for (final n in const [3, 6, 12])
+                ChoiceChip(
+                  label: Text('$n meses'),
+                  selected: _horizonte == n,
+                  onSelected: (_) => setState(() => _horizonte = n),
+                ),
+            ],
+          ),
+        ),
+        _tarjeta(
+          titulo: 'Margen real proyectado por método de cobro',
+          nota:
+              'Promedio de todas las determinaciones. Las obras sociales usan UB × valor del UB, con débito, plazo e inflación.',
+          child: series.isEmpty
+              ? Text(
+                  'Cargá el precio contado o las UB y las obras sociales para ver las líneas.',
+                  style:
+                      TextStyle(fontSize: 12, color: Colors.blueGrey.shade600),
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _leyenda(series),
+                    const SizedBox(height: 6),
+                    SizedBox(
+                      height: 240,
+                      width: double.infinity,
+                      child: CustomPaint(
+                        painter: _LineChartPainter(
+                            etiquetas: etiquetas, series: series),
+                      ),
+                    ),
+                  ],
+                ),
+        ),
+        _tarjeta(
+          titulo: 'Costo y margen mes a mes',
+          child: Column(
+            children: [
+              for (var m = 0; m <= h; m++)
+                _filaDato(
+                  m == 0 ? 'Hoy' : 'Dentro de $m ${m == 1 ? 'mes' : 'meses'}',
+                  'costo ${_moneda.format(costos[m])}'
+                  '${contado[m] != null ? '  ·  contado ${contado[m]!.toStringAsFixed(1)} %' : ''}'
+                  '${osPromedio[m] != null ? '  ·  obras sociales ${osPromedio[m]!.toStringAsFixed(1)} %' : ''}',
+                  color: _colorMargen(osPromedio[m] ?? contado[m]),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _matriz(List<Determinacion> dets) {
     final osMostradas = _os.take(6).toList();
     return SingleChildScrollView(
@@ -1634,6 +1993,9 @@ class _TendenciasScreenState extends State<TendenciasScreen>
         columns: [
           const DataColumn(
               label: Text('Determinación',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold))),
+          const DataColumn(
+              label: Text('Contado',
                   style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold))),
           for (final o in osMostradas)
             DataColumn(
@@ -1652,6 +2014,16 @@ class _TendenciasScreenState extends State<TendenciasScreen>
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 12)),
                 )),
+                DataCell(Builder(builder: (context) {
+                  final mc = _margenContado(d);
+                  return Text(
+                    _pct(mc),
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: _colorMargen(mc)),
+                  );
+                })),
                 for (final o in osMostradas)
                   DataCell(Builder(builder: (context) {
                     final m = _margenOs(d, o, real: true);

@@ -86,6 +86,15 @@ class Determinacion {
   final double arancelCobrado;
   final int volumenMensualEstimado;
 
+  /// Lista de precios / proveedor de la que se tomó el reactivo (para proyectar aumentos).
+  final String proveedor;
+
+  /// Unidades bioquímicas (UB) de la práctica, para calcular lo que paga cada obra social.
+  final double ub;
+
+  /// Precio que se cobra de contado / particular, para compararlo con las obras sociales.
+  final double precioContado;
+
   Determinacion({
     required this.id,
     required this.nombre,
@@ -98,7 +107,34 @@ class Determinacion {
     required this.tasaRepeticionPct,
     required this.arancelCobrado,
     required this.volumenMensualEstimado,
+    this.proveedor = '',
+    this.ub = 0.0,
+    this.precioContado = 0.0,
   });
+
+  Determinacion copyWith({
+    String? proveedor,
+    double? ub,
+    double? precioContado,
+    double? arancelCobrado,
+  }) {
+    return Determinacion(
+      id: id,
+      nombre: nombre,
+      area: area,
+      precioKit: precioKit,
+      detNominales: detNominales,
+      consumoCalibracion: consumoCalibracion,
+      consumoCci: consumoCci,
+      costoConsumibles: costoConsumibles,
+      tasaRepeticionPct: tasaRepeticionPct,
+      arancelCobrado: arancelCobrado ?? this.arancelCobrado,
+      volumenMensualEstimado: volumenMensualEstimado,
+      proveedor: proveedor ?? this.proveedor,
+      ub: ub ?? this.ub,
+      precioContado: precioContado ?? this.precioContado,
+    );
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -112,6 +148,9 @@ class Determinacion {
         'tasaRepeticionPct': tasaRepeticionPct,
         'arancelCobrado': arancelCobrado,
         'volumenMensualEstimado': volumenMensualEstimado,
+        'proveedor': proveedor,
+        'ub': ub,
+        'precioContado': precioContado,
       };
 
   factory Determinacion.fromJson(Map<String, dynamic> j) => Determinacion(
@@ -127,6 +166,9 @@ class Determinacion {
         arancelCobrado: _numSeguro(j['arancelCobrado']),
         volumenMensualEstimado:
             _numSeguro(j['volumenMensualEstimado']).toInt(),
+        proveedor: (j['proveedor'] ?? '').toString(),
+        ub: _numSeguro(j['ub']),
+        precioContado: _numSeguro(j['precioContado']),
       );
 
   double _finito(double v, [double fallback = 0.0]) => v.isFinite ? v : fallback;
