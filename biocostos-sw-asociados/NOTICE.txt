@@ -1,0 +1,10 @@
+BioCostos
+Copyright (c) 2026 SW ASOCIADOS. Todos los derechos reservados.
+
+Este software y su código fuente son propiedad exclusiva de SW ASOCIADOS.
+No se concede ninguna licencia para copiarlo, modificarlo, distribuirlo,
+sublicenciarlo, descompilarlo ni realizar ingeniería inversa sin autorización
+previa y por escrito de SW ASOCIADOS. El uso de la aplicación compilada queda
+sujeto a la licencia de uso que SW ASOCIADOS otorgue a cada cliente.
+
+Contacto: swasociados26@gmail.com
